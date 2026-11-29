@@ -5,6 +5,7 @@
  *        node scripts/trend-report.mjs Malphite --bracket=master
  *        node scripts/trend-report.mjs 말파이트 애쉬 --all-brackets
  *        node scripts/trend-report.mjs 말파이트 --json
+ *        node scripts/trend-report.mjs 칼리스타 쉔 --patch=7.3f --base=7.3d   (지난 패치, 기준 패치 지정)
  *
  * 재는 것
  *   기준선  직전 패치 마지막 3일 평균 — scripts/trend-baseline.mjs 와 같은 계산이라 앱 배지와 같은 기준
@@ -80,9 +81,21 @@ export function noiseTable(list){
 }
 
 /* archives: loadArchives() 결과(오래된 순). targets: 영문 이름 배열. */
-export function trendReport(archives,targets,{bracket='diamond'}={}){
+export function trendReport(archives,targets,{bracket='diamond',patch:wantPatch,base:wantBase}={}){
   if(!archives.length)return null;
+  /* [v23] 지난 패치를 볼 수 있게: patch 를 주면 그 패치의 마지막 아카이브까지만 쓰고, base 를 주면
+     그 사이의 다른 패치를 건너뛰고 base 를 기준선으로 삼는다. 7.3e 처럼 아카이브가 하루뿐이거나
+     밸런스 변경이 없는 패치를 건너뛸 때 쓴다(예: --patch=7.3f --base=7.3d). */
+  if(wantPatch){
+    const last=archives.map(a=>a.patch).lastIndexOf(wantPatch);
+    if(last<0)return {patch:wantPatch,bracket,prevPatch:null,days:[],rows:[],error:`${wantPatch} 아카이브가 없음`};
+    archives=archives.slice(0,last+1);
+  }
   const patch=archives[archives.length-1].patch;
+  if(wantBase){
+    if(!archives.some(a=>a.patch===wantBase))return {patch,bracket,prevPatch:null,days:[],rows:[],error:`기준 패치 ${wantBase} 아카이브가 없음`};
+    archives=archives.filter(a=>a.patch===patch||a.patch===wantBase);
+  }
   const base=patchBaseline(archives,patch);
   const has=a=>a.brackets[bracket]&&a.brackets[bracket].stats;
   const curArcs=archives.filter(a=>a.patch===patch&&has(a));
@@ -157,16 +170,18 @@ export function formatReport(rep,label=n=>n){
 }
 
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const args=process.argv.slice(2), opt={bracket:'diamond',all:false,json:false,dir:undefined};
+  const args=process.argv.slice(2), opt={bracket:'diamond',all:false,json:false,dir:undefined,patch:undefined,base:undefined};
   const names=[];
   for(const a of args){
     if(a.startsWith('--bracket='))opt.bracket=a.slice(10);
     else if(a==='--all-brackets')opt.all=true;
     else if(a==='--json')opt.json=true;
     else if(a.startsWith('--dir='))opt.dir=a.slice(6);
+    else if(a.startsWith('--patch='))opt.patch=a.slice(8);
+    else if(a.startsWith('--base='))opt.base=a.slice(7);
     else names.push(a);
   }
-  if(!names.length){console.error('사용: node scripts/trend-report.mjs <챔피언…> [--bracket=diamond|master|challenger|apex] [--all-brackets] [--json]');process.exit(2);}
+  if(!names.length){console.error('사용: node scripts/trend-report.mjs <챔피언…> [--bracket=diamond|master|challenger|apex] [--all-brackets] [--json] [--patch=7.3f] [--base=7.3d]');process.exit(2);}
   const nm=nameMap(), back=new Map();
   for(const [k,v] of nm)if(/^[가-힣]/.test(k)&&!back.has(v)&&k.length>1)back.set(v,k);
   const targets=[], unknown=[];
@@ -174,7 +189,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   if(unknown.length){console.error(`모르는 이름: ${unknown.join(', ')}`);if(!targets.length)process.exit(2);}
   const archives=loadArchives(opt.dir);
   const brackets=opt.all?[...new Set(archives.flatMap(a=>Object.keys(a.brackets)))]:[opt.bracket];
-  const reps=brackets.map(b=>trendReport(archives,targets,{bracket:b}));
+  const reps=brackets.map(b=>trendReport(archives,targets,{bracket:b,patch:opt.patch,base:opt.base}));
   if(opt.json)console.log(JSON.stringify(reps.length===1?reps[0]:reps,null,1));
   else console.log(reps.map(r=>formatReport(r,n=>back.has(n)?`${back.get(n)}(${n})`:n)).join('\n\n'));
 }
