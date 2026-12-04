@@ -1,0 +1,91 @@
+name: Recover lost stats archives
+
+# [v24] 2026-11-04~11-10 통계 봇이 스모크 검사에 막혀 8일간 커밋하지 못했다(v22 에서 수정).
+# 실패한 실행들이 올린 stats-snapshot 아티팩트(30일 보관)에는 그날의 data/history/*.json 이 남아 있다.
+# 이 워크플로는 그 아티팩트를 내려받아 저장소에 '없는 날짜'의 아카이브만 채우고, 파생 파일을
+# 다시 만든다(fetch-stats --rebuild). 이미 있는 아카이브는 건드리지 않는다. 손으로 한 번 돌린다.
+on:
+  workflow_dispatch:
+    inputs:
+      run_ids:
+        description: 'stats-snapshot 아티팩트를 가진 실패 실행 ID (공백 구분)'
+        required: true
+        default: '42027370628 42215856415 42366917842 42475331958 42621470256 42818265547'
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: update-stats
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_IDS: ${{ inputs.run_ids }}
+        run: |
+          mkdir -p recovered
+          for id in $RUN_IDS; do
+            case "$id" in (*[!0-9]*|'') echo "::error::bad run id: $id"; exit 1;; esac
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n "stats-snapshot-$id" -D "recovered/$id"; then
+              echo "downloaded $id"
+            else
+              echo "::warning::artifact for run $id is gone or unreadable"
+            fi
+          done
+
+      - name: Add only the missing archives
+        run: |
+          node - <<'JS'
+          const fs=require('fs'), path=require('path');
+          const have=new Set(fs.readdirSync('data/history'));
+          const added=[];
+          for(const run of fs.existsSync('recovered')?fs.readdirSync('recovered'):[]){
+            const dir=path.join('recovered',run,'data','history');
+            if(!fs.existsSync(dir))continue;
+            for(const f of fs.readdirSync(dir)){
+              if(!/^\d{4}-\d{2}-\d{2}\.json$/.test(f)||have.has(f))continue;
+              const raw=fs.readFileSync(path.join(dir,f),'utf8'); const a=JSON.parse(raw);
+              if(!/^\d+\.\d+[a-z]?$/.test(a.patch||'')||a.updated!==f.slice(0,10)||!a.brackets||!a.brackets.diamond)
+                throw new Error('unexpected archive shape: '+run+'/'+f);
+              fs.writeFileSync(path.join('data/history',f),raw); have.add(f); added.push(f+' ('+a.patch+')');
+            }
+          }
+          console.log(added.length?'recovered: '+added.sort().join(', '):'nothing to recover');
+          fs.writeFileSync('recovered.txt',added.sort().join('\n'));
+          JS
+
+      - name: Rebuild derived files
+        run: node scripts/fetch-stats.mjs --rebuild
+
+      - name: Verify
+        run: npm test
+
+      - name: Commit
+        run: |
+          if [ -z "$(git status --porcelain -- data stats.js)" ]; then echo "nothing to commit"; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data stats.js
+          { echo "chore(stats): recover lost archives from failed-run artifacts"; echo; cat recovered.txt; } > msg.txt
+          git commit -F msg.txt
+          for i in 1 2 3 4; do
+            git push origin HEAD:main && exit 0
+            git fetch origin main && git rebase origin/main || { git rebase --abort; exit 1; }
+            sleep $((i*5))
+          done
+          echo "::error::push failed after retries"; exit 1

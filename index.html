@@ -726,7 +726,7 @@ button:disabled{cursor:not-allowed;opacity:.38}
       <button class="tibtn" id="teamIssueBtn" aria-pressed="false" onclick="toggleTeamIssue()"
         title="트롤·잠수·역할 미준수 등 내가 통제할 수 없던 판">⚠ 팀 문제</button>
       <button class="iconbtn" onclick="closePerfRow()">완료</button>
-      <span class="pfhint">건너뛰어도 됩니다 · 팀운과 무관하게 <b>내 픽이 맞았는지</b>를 학습합니다 · <b>팀 문제</b>로 표시한 패배는 챔피언 평가에서 중립(0.5)으로 계산됩니다</span>
+      <span class="pfhint">건너뛰어도 됩니다 · 승패와 함께 <b>내 플레이</b>를 기록합니다 · <b>팀 문제</b>로 표시한 패배는 챔피언 평가에서 중립(0.5)으로 계산됩니다</span>
     </div>
   </div>
   <p class="footer-note">통계는 판단 보조 정보이며 승리를 보장하지 않습니다. 중국 서버 랭크 구간별 일일 통계(기본 Diamond+)를 사용하고 저표본 역할은 보수적으로 보정합니다. 직전 패치 대비 변화는 표시만 하고 점수에는 넣지 않습니다.</p>
@@ -1011,8 +1011,8 @@ const CLSKR={tank:'탱커',fighter:'전사',assassin:'암살자',mage:'마법사
 const LANEKR={top:'탑',jug:'정글',mid:'미드',adc:'원딜',sup:'서폿'};
 
 /* ============ STATE ============ */
-const APP_VERSION='23.0.0';
-const MODEL_VERSION='23.0.0-prior-facts';
+const APP_VERSION='24.0.0';
+const MODEL_VERSION='24.0.0-measured-only';
 const SCHEMA_VERSION=5;
 /* 데이터 원본: 앱 셸에 번들된 stats.js는 오프라인 폴백이고, 실제로는 매일 갱신되는
    data/latest.json을 우선 사용한다. 모바일 앱으로 패키징할 때는 절대 URL로 바꾼다. */
@@ -1042,12 +1042,14 @@ function buildMeta(m){
 }
 let META_SNAPSHOT=buildMeta(window.WR_STATS_META);
 const MAX_PICKS={ally:4,enemy:5,ban:10};
-/* [v9.1] 첫 픽 감점의 상한. 감점 자체는 고정값이 아니라 '지금 새 챔을 몇 개나
-   동시에 벌이고 있는가'(explorationLoad)로 정해진다 — 아무것도 안 벌였으면 0이다.
-   v8은 이 값을 0으로 고정했는데, 한 번도 안 해본 챔은 정의상 실측이 없어서
-   처음 잡는 챔의 실제 손해(42% vs 66%)가 영영 값매김되지 않았다.
-   상한을 낮게 두는 이유는 그대로다 — 정말 좋은 신규 픽은 여전히 올라와야 한다. */
-const FIRST_PICK_MAX_PENALTY=6;
+/* [v24] 첫 픽 감점은 고정값이고, 내 전적에서 '처음 잡는 챔이 2~3판째보다 진다'가
+   통계적으로 뒷받침될 때(firstPickFact)만 켠다. v9.1~v23 은 감점을 '지금 새 챔을 몇 개나
+   동시에 벌이고 있는가'(탐색 부하)로 키웠는데, 398판 실측에서 부하는 첫 픽 승률을 가르지
+   못했다 — 부하 0~1 에서 42%(19판), 2 이상에서 38%(37판), p=0.76. 재지 않은 신호라 뺐다.
+   채점 재연 AUC: 부하 비례 0.560, 감점 없음 0.552, 게이트 없는 고정 0.564, 이 방식(게이트+고정) 0.556 —
+   모두 오차(±0.03) 안이라 성능으로 고른 게 아니라 '잰 것만 점수에 넣는다'로 골랐다.
+   값 6 은 예전 상한 그대로다 — 이 표본에 맞춰 새로 고르지 않았다. */
+const FIRST_PICK_PENALTY=6;
 /* [v18] '손에 익은 픽 우선'이 순서를 바꿀 수 있는 점수 폭. 실사용에서 사용자가
    이탈할 때 감수한 점수 손해가 평균 2.4점(61.4 → 59.0)이라 그 근처로 잡았다.
    이보다 넓히면 '추천'이 아니라 '내 챔폭 정렬'이 된다. */
@@ -1170,25 +1172,11 @@ function foldMatch(map,m){
 function computeFam(){
   famMap={};
   matches.forEach(m=>foldMatch(famMap,m));
-  computeExplorationLoad();
   invalidateSelfCheck();
 }
-/* [v9.1] 탐색 부하 = 최근 10판에서 '새로 시작한' 챔이 몇 종인가.
-   실사용에서 처음 잡는 챔 42%(38판) vs 2~3판째 66%(44판) — 24%p 차이다.
-   분석 탭은 이미 "새 챔은 한 번에 하나씩만"이라 조언하고 있었는데 엔진은
-   그 조언을 따르지 않았다. 이 값이 추천에서 신규 픽의 속도를 조절한다. */
-let explorationLoad=0;
-function computeExplorationLoad(){
-  const seen={}, window=Math.max(0,matches.length-10), started=new Set();
-  matches.forEach((m,i)=>{
-    if(m.pick==null)return;                          // [v20] 못 읽은 픽은 '새 챔 시도'가 아니다
-    const before=seen[m.pick]||0;
-    if(i>=window&&before<=1)started.add(m.pick);     // 최근 10판 중 사실상 첫 시도
-    seen[m.pick]=before+1;
-  });
-  explorationLoad=started.size;
-  return explorationLoad;
-}
+/* [v24] 채점 재연(replayPass)이 그 판 당시의 첫 픽 판단을 끼워 넣는 자리. null 이면 지금 전적으로 판단한다. */
+let _fpGateOverride=null;
+const firstPickGateOn=()=>_fpGateOverride!=null?_fpGateOverride:!!firstPickFact();
 /* 숙련도 = "이 챔으로 내가 실제로 얼마나 잘하는가".
    판수는 보너스가 아니라 추정의 확신도로만 쓴다. 판수를 가산점으로 주면
    많이 졌는데도 숙련이 높게 나와(예: 13판 38%가 54점) 손해 보는 픽을 계속 밀게 된다.
@@ -1983,11 +1971,13 @@ const PN_MARK={buff:'▲',nerf:'▼',adjust:'◆'};
 /* '7.3d' vs '7.3c' → 양수, '7.4' vs '7.3d' → 양수. 형식이 다르면 0(비교 불가). */
 function cmpPatch(a,b){
   const pa=/^(\d+)\.(\d+)([a-z]?)$/.exec(a||''), pb=/^(\d+)\.(\d+)([a-z]?)$/.exec(b||'');
-  if(!pa||!pb)return 0;
+  /* [v24] 비교할 수 없으면 null. 0('같은 패치')을 돌려주던 v21 은 '7.3.1'·'7.3G' 같은 라벨의 노트를
+     영원히 '현재 패치'로 취급했다 — 오래된 노트의 배지가 계속 붙고 '패치 노트 없음' 안내는 뜨지 않았다. */
+  if(!pa||!pb)return null;
   return (+pa[1]-+pb[1])||(+pa[2]-+pb[2])||pa[3].localeCompare(pb[3]);
 }
 function sanitizePatchNotes(raw){
-  if(!raw||typeof raw!=='object'||!PATCH_RE.test(String(raw.patch||'')))return null;
+  if(!raw||typeof raw!=='object'||!/^\d+\.\d+[a-z]?$/.test(String(raw.patch||'')))return null;   // [v24] 비교 가능한 라벨만
   const str=(v,n)=>typeof v==='string'?v.replace(/[<>]/g,'').slice(0,n):'';
   const ok=d=>!!PN_DIR[d];
   const champions=[], seen=new Set();
@@ -2003,7 +1993,7 @@ function sanitizePatchNotes(raw){
     champions,items:list(raw.items),systems:list(raw.systems)};
   return (champions.length||out.items.length)?out:null;
 }
-function patchNotesApply(){return !!(PATCH_NOTES&&cmpPatch(PATCH_NOTES.patch,META_SNAPSHOT.targetPatch)>=0);}
+function patchNotesApply(){if(!PATCH_NOTES)return false;const c=cmpPatch(PATCH_NOTES.patch,META_SNAPSHOT.targetPatch);return c!=null&&c>=0;}
 function patchNoteOf(c){if(!c||!patchNotesApply())return null;return PATCH_NOTES.champions.find(x=>x.id===c.id)||null;}
 /* 내가 해본 챔 중 이번 노트에 오른 것 — 진단의 패치 항목과 패치 카드가 같이 쓴다. */
 function patchNotesMine(){
@@ -2038,7 +2028,7 @@ function renderPatchCard(){
   const n=d=>P.champions.filter(x=>x.dir===d).length;
   const lag=cmpPatch(P.patch,META_SNAPSHOT.targetPatch)>0;
   const kr=x=>esc(byId[x.id].kr);
-  const head=`<div class="pch" onclick="togglePatchCard()" role="button" tabindex="0" aria-expanded="${patchCardOpen}">
+  const head=`<div class="pch" onclick="togglePatchCard()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();togglePatchCard();}" role="button" tabindex="0" aria-expanded="${patchCardOpen}">
       <span><span class="pct">패치 노트 ${esc(P.patch)}</span>${P.released?` <span class="pcn">${esc(P.released.slice(5))}</span>`:''} · 상향 ${n('buff')} · 하향 ${n('nerf')} · 조정 ${n('adjust')}${P.items.length?` · 아이템 ${P.items.length}`:''}${mine.length?` — <b>내 챔 ${mine.map(x=>kr(x)+PN_MARK[x.dir]).join(' ')}</b>`:''}</span>
       <span class="pcn">${patchCardOpen?'접기 ▴':'펼치기 ▾'}</span></div>`;
   const row=x=>`<div class="pcrow"><span class="pdir ${x.dir}">${PN_DIR[x.dir]}</span><span>${x.id!=null
@@ -2109,7 +2099,8 @@ function sanitizeGuides(raw){
 function guideRelWeight(g,slug,lane){
   const hits=(g.counteredBy||[]).filter(x=>x.slug===slug);
   if(!hits.length)return 0;
-  return hits.some(x=>!x.lane||GUIDE_LANE[x.lane]===lane)?14:5;
+  // [v24] 라인 태그가 없는 관계는 어느 라인 얘기인지 모르므로 약한 가중치(5)만 — 예전엔 전 라인에 14였다.
+  return hits.some(x=>x.lane&&GUIDE_LANE[x.lane]===lane)?14:5;
 }
 /* 가이드가 명시한 상성. 우리가 추정한 클래스 매트릭스보다 신뢰도가 높으므로
    같은 크기(±14 = 매트릭스 최대치)로 얹어 사실상 덮어쓰게 한다.
@@ -2416,8 +2407,11 @@ function score(cand){
     lanerConf=opp.conf;
     laner=opp.conf>0?opp.c:null;
     if(laner){
-      const laneBefore=laneSum;
       const laneK=kitOf(laner); let a=mxAdv(cand.cls,laner.cls)*7; let lReach='';
+      /* [v24] 추정 항목이 하나라도 '작동했는지'를 따로 센다. v21.2 는 합(laneSum 변화)으로 판단해서
+         클래스 −14 와 사거리 +14 처럼 서로 상쇄되면 '자료 없음'이라고 적었다 — 같은 카드에
+         '사거리 열세로 견제 손해' 같은 추정 문장이 함께 찍혔다(398판 중 73장). */
+      let laneEst=a!==0;
       const lGuidePos=[], lGuideNeg=[];
       /* [v8.4] 가이드가 명시한 상성이 있으면 그것을 우선한다.
          클래스 매트릭스는 추정이라 '전사 < 메이지' 같은 규칙이 이렐리아·야스오처럼
@@ -2434,18 +2428,18 @@ function score(cand){
       // '암살자>메이지 +2'는 부동 메이지(신드라·직스)에만 참 — 아리(궁 3연속
       // 이동+매혹)류는 근접 암살자를 역카운터. 도주기·CC 보유량만큼 우위 상쇄.
       const escK=q=>Math.min(12, (q.mob||0)*4 + (q.hardcc?3:0) + (q.ptcc?4:0) + (q.disengage?3:0));
-      if(cand.cls==='assassin'&&(laner.cls==='mage'||laner.cls==='marksman')) a-=escK(laneK);
-      else if((cand.cls==='mage'||cand.cls==='marksman')&&laner.cls==='assassin') a+=Math.round(escK(k)*0.6);
+      if(cand.cls==='assassin'&&(laner.cls==='mage'||laner.cls==='marksman')){const v=escK(laneK);a-=v;if(v)laneEst=true;}
+      else if((cand.cls==='mage'||cand.cls==='marksman')&&laner.cls==='assassin'){const v=Math.round(escK(k)*0.6);a+=v;if(v)laneEst=true;}
       if(state.lane!=='jug'){                          // 정글은 지속 라인전이 없어 상성은 스킴/오브젝트 위주
-        if(cand.rng==='r'&&laner.rng==='m')a+=5;       // 원거리 라인 우위
-        if(cand.rng==='m'&&laner.rng==='r')a-=4;
+        if(cand.rng==='r'&&laner.rng==='m'){a+=5;laneEst=true;}       // 원거리 라인 우위
+        if(cand.rng==='m'&&laner.rng==='r'){a-=4;laneEst=true;}
         /* [v8.1] 사거리 우열 — 와일드리프트는 라인전이 승패를 크게 좌우하고,
            같은 원거리끼리도 사거리 차이가 주도권을 가른다. 사거리가 짧은 쪽은
            CS·견제를 손해 보며 버텨야 한다(예: 케넨이 오리아나 상대로 겪는 상황). */
         const rc=reachOf(cand), rl=reachOf(laner);
         if(rc!==rl&&cand.rng==='r'&&laner.rng==='r'){
           const gap=rc-rl;                              // +면 내가 길다
-          a+=gap*6;
+          a+=gap*6; laneEst=true;
           if(gap<0)lReach='사거리 열세로 견제 손해';
           else lReach='사거리 우위로 안전 견제';
         }
@@ -2472,7 +2466,7 @@ function score(cand){
         if(cand.cls==='enchanter'){nz-=3;}
       }
       if(lPoke){ // 상대가 포킹/원거리형 → 파고드는 픽이 유리
-        if(cand.rng==='m'&&k.curve==='late'){laneSum-=5;lNeg.push('초반 포킹에 고통');} // 근접 후반형은 포킹 라인전이 지옥(카사딘 등)
+        if(cand.rng==='m'&&k.curve==='late'){laneSum-=5;laneEst=true;lNeg.push('초반 포킹에 고통');} // 근접 후반형은 포킹 라인전이 지옥(카사딘 등)
         /* [v6] 기동성 2 이상(아리류)은 파고들어도 못 잡음 — 보너스 대신 감점.
            [v8.4] 접근 자체가 어려운 경우도 구분한다. 근접 챔이 장거리 견제형을
            상대할 땐 '들어가면 이긴다'가 아니라 '들어가는 게 문제'다. */
@@ -2489,7 +2483,7 @@ function score(cand){
       if(lScale){ // 상대가 후반/스플릿형 → 초반에 굴리는 픽이 유리
         if((cand.tags.includes('dive')||cand.tags.includes('engage'))&&k.curve!=='late'){nz+=5;lnote.push('초반에 굴려 격차');}
       }
-      laneSum+=nz;
+      laneSum+=nz; if(nz||lnote.length)laneEst=true;
       const lpAll=lnote.filter(x=>!x.includes('(-)')), lnAll=lnote.filter(x=>x.includes('(-)')).map(x=>x.replace('(-)',''));
       if(nz>=5 && lpAll.length)lPos.push(...lpAll);
       else if(nz<=-4 && lnAll.length)lNeg.push(...lnAll);
@@ -2501,7 +2495,7 @@ function score(cand){
          없고 클래스·사거리·특성 추정도 모두 0이면, 라인 상성 0점은 '팽팽하다'가 아니라 '자료가
          없다'는 뜻이다. 탱커는 클래스 표에서 전사·탱커 상대가 0이라 이 경우가 특히 많았다(말파이트
          탑 상대가 있는 판의 67%). 점수는 그대로 두고 그 사실을 적는다. */
-      lanerEvidence=(gm.note||pd)?'data':(laneSum!==laneBefore?'estimate':'none');
+      lanerEvidence=(gm.note||pd)?'data':(laneEst?'estimate':'none');
       if(lanerEvidence==='none')cNotes.push(lpfx+'라인 상성 자료 없음 — 0점으로 계산');
       /* [v21.2] 가이드·유명 상성에 없는 쌍의 '우위'는 클래스·사거리·특성으로 추정한 것이다.
          실측 336판에서 추정 '유리'(+5 이상) 49%(43/87) vs '비슷' 53% — 승패를 가르지 못했다.
@@ -2593,17 +2587,12 @@ function score(cand){
      30판 미만이면 아무것도 하지 않고, 설정에서 끌 수 있다. */
   const TR=axisTrust();
   const cw = ((weights.recMode==='meta') ? W.comfort*(0.35+0.5*evidence) : W.comfort)*TR.comfort;
-  /* [v9.1] 첫 픽을 막지는 않되, 한 번에 여러 개를 벌이지는 않게 한다.
-     실측: 처음 잡는 챔 42%(38판) vs 2~3판째 66%(44판) — 24%p 손해다.
-     v8은 "실패가 쌓인 것만 깎는다"고 했지만, 한 번도 안 해본 챔은 정의상 실측이
-     없으므로 이 손해는 영원히 값매김되지 않는다. 그렇다고 감점을 고정하면
-     새 챔을 못 늘린다. 그래서 '지금 몇 개를 동시에 벌이고 있는가'로 조절한다 —
-     벌여놓은 게 없으면 감점 0, 이미 두세 개면 소폭 감점. 상한을 둬서 정말 좋은
-     신규 픽은 여전히 올라온다. */
+  /* [v24] 첫 픽 감점 — 내 전적에서 처음 잡는 챔의 손해가 실측될 때만, 고정 FIRST_PICK_PENALTY.
+     한 번도 안 해본 챔은 정의상 실측이 없어 이 손해가 숙련 축에 잡히지 않는다. */
   const games=playCount(cand.id);
   const firstPick = games===0 && !cInfo.manual;
-  const laneFirst = games>0 && !(cInfo.laneN>0);          // 챔은 해봤지만 이 라인은 처음 — 표시용(점수 무관)
-  const familiarity = firstPick ? -Math.min(FIRST_PICK_MAX_PENALTY,Math.max(0,explorationLoad-1)*3)
+  const lfm=famMap[cand.id], laneFirst = games>0 && !(lfm&&lfm.lane&&lfm.lane[state.lane]&&lfm.lane[state.lane].n>0);   // [v24] autoFam 꺼도 실측 기준          // 챔은 해봤지만 이 라인은 처음 — 표시용(점수 무관)
+  const familiarity = (firstPick&&firstPickGateOn()) ? -FIRST_PICK_PENALTY
                     : 0;
   const teamAxis=clamp(50+team,0,100);
   const counterAxis=clamp(50+counter,0,100);
@@ -2627,10 +2616,16 @@ function score(cand){
 }
 
 /* [v21.1] 1순위(점수 최고)와 TIE_BAND 안의 후보들. 손에 익은 픽 우선이 순서를 바꿨어도 점수로 잰다. */
-function tieGroup(cands){
+/* [v24] 기준(ref)과의 차이로 잰다. 앱은 화면의 1순위(손에 익은 픽 우선으로 바뀌었을 수 있음)를 넘긴다.
+   v21.1 은 '점수 최고'를 기준으로 삼아, 순서가 바뀐 판에서 점수 최고 카드에 '동률권 · −0.0점'이 붙고
+   요약의 동률 줄이 '지금 픽'을 빼먹었다. 차이는 화면에 찍는 소수 한 자리로 반올림해 판정한다 —
+   1.96점이 '동률권 · −2.0점'으로 찍히던 경계 불일치를 없앤다. */
+const tieGap=(a,b)=>Math.round(Math.abs(a.s.total-b.s.total)*10)/10;
+function tieGroup(cands,ref){
   if(!cands.length)return [];
-  const top=Math.max(...cands.map(x=>x.s.total));
-  return cands.filter(x=>top-x.s.total<TIE_BAND).sort((a,b)=>b.s.total-a.s.total).slice(0,3);
+  const R=ref||cands.reduce((m,x)=>x.s.total>m.s.total?x:m,cands[0]);
+  const rest=cands.filter(x=>x!==R&&x.c.id!==R.c.id&&tieGap(x,R)<TIE_BAND).sort((a,b)=>b.s.total-a.s.total);
+  return rest.length?[R,...rest].slice(0,3):[R];
 }
 /* [v21.1] 점수와 별개로 '상성만 보면 누가 유리한가'. 상성 축(라인 상대 + 적 조합 대응)만으로
    고른다. 이 축의 순위 일치도는 다른 축처럼 0.5와 구분되지 않으므로 추천이 아니라 참고 줄이다. */
@@ -2638,11 +2633,12 @@ function counterLine(cands,primary){
   if(!state.enemy.length||!cands.length)return '';
   const mx=Math.max(...cands.map(x=>x.s.counterAxis));
   const best=cands.filter(x=>x.s.counterAxis===mx);
+  if(best.length===cands.length)return '';          // [v24] 전원 같은 상성 값이면 '가장 유리'한 챔은 없다
   const p=primary.s, opp=p.laner?esc(p.laner.kr):null;
   const nodata=opp&&p.lanerEvidence==='none'?` · 1순위의 상대 ${opp} 상성은 <b>자료 없음</b>(0점 처리)`
     :opp&&p.lanerEvidence==='estimate'?` · 1순위의 상대 ${opp} 상성은 <b>자료 없이 추정</b>한 값`:'';
   if(best.some(x=>x.c.id===primary.c.id))
-    return `상성만 봐도 <b>${esc(primary.c.kr)}</b>가 가장 유리 (상성 ${Math.round(mx)}${best.length>1?` · ${best.length}명 공동`:''})${nodata}`;
+    return `상성만 봐도 <b>${esc(subP(primary.c.kr))}</b> 가장 유리 (상성 ${Math.round(mx)}${best.length>1?` · ${best.length}명 공동`:''})${nodata}`;
   return `상성만 보면 <b>${best.slice(0,2).map(x=>esc(x.c.kr)).join(' · ')}</b> (상성 ${Math.round(mx)} vs 1순위 ${Math.round(p.counterAxis)})${nodata} <span>— 참고용, 점수에는 이미 반영돼 있습니다</span>`;
 }
 /* [v21.2] 1순위가 이 라인에서 5판 미만이면, 이 라인에서 5판 이상 해본 후보 중 점수가 가장 높은
@@ -2663,15 +2659,22 @@ let _laneFactsKey=null,_laneFacts=null;
 function laneFacts(){
   const key=selfCheckKey();
   if(key===_laneFactsKey)return _laneFacts;
-  const z=()=>({w:0,n:0}), f={main:z(),off:z(),first:z(),early:z()}, seen={};
+  /* [v24] 라인 첫 판을 둘로 나눈다 — 챔 자체가 처음(champNew)과, 다른 라인에서 해본 챔을 이 라인에서
+     처음(laneNew). v23 은 둘을 합친 숫자(41%, 71판)를 '라인 첫 판' 배지에 붙였는데, 배지가 붙는 건
+     laneNew 뿐이고 그 묶음은 15판 7승(47%), p=0.37 이다. 합친 숫자의 차이는 거의 champNew(56판 39%)
+     에서 나온다. 각 문장은 자기 묶음의 숫자만 인용한다. */
+  const z=()=>({w:0,n:0}), f={main:z(),off:z(),first:z(),champNew:z(),laneNew:z(),early:z()}, seen={}, champSeen={};
   matches.slice().sort((a,b)=>a.t-b.t).forEach(m=>{
     if(!byId[m.pick])return;
-    const k=m.lane+'|'+m.pick, prior=seen[k]||0; seen[k]=prior+1;
-    const a=prior>=LANE_MAIN_GAMES?f.main:f.off; a.n++; if(m.won)a.w++;      // 픽하던 시점의 판수
-    const b=prior===0?f.first:prior<=2?f.early:null; if(b){b.n++; if(m.won)b.w++;}
+    const k=m.lane+'|'+m.pick, prior=seen[k]||0, cprior=champSeen[m.pick]||0; seen[k]=prior+1; champSeen[m.pick]=cprior+1;
+    const add=(x)=>{x.n++; if(m.won)x.w++;};
+    add(prior>=LANE_MAIN_GAMES?f.main:f.off);                                // 픽하던 시점의 판수
+    if(prior===0){add(f.first); add(cprior===0?f.champNew:f.laneNew);}
+    else if(prior<=2)add(f.early);
   });
   const sig=(lo,hi)=>lo.n>=MIN_BUCKET&&hi.n>=MIN_BUCKET&&hi.w/hi.n>lo.w/lo.n&&propDiffP(lo.w,lo.n,hi.w,hi.n)<=SIG_P;
   f.mainSig=sig(f.off,f.main); f.firstSig=sig(f.first,f.early);
+  f.champNewSig=sig(f.champNew,f.early); f.laneNewSig=sig(f.laneNew,f.early);
   _laneFactsKey=key; return _laneFacts=f;
 }
 const pctOf=x=>Math.round(100*x.w/x.n);
@@ -2679,9 +2682,11 @@ function laneMainSentence(){
   const f=laneFacts();
   return f.mainSig? ` 내 전적: 픽 당시 그 라인 ${LANE_MAIN_GAMES}판 이상이던 챔 ${pctOf(f.main)}%(${f.main.n}판), 그 미만 ${pctOf(f.off)}%(${f.off.n}판).` : '';
 }
-function laneFirstSentence(){
+/* kind: 'lane' = 해본 챔을 이 라인에서 처음, 'champ' = 챔 자체가 처음. 자기 묶음이 유의할 때만 말한다. */
+function laneFirstSentence(kind){
   const f=laneFacts();
-  return f.firstSig? ` 내 전적: 그 라인 첫 판 ${pctOf(f.first)}%(${f.first.n}판) vs 2~3판째 ${pctOf(f.early)}%(${f.early.n}판).` : '';
+  if(kind==='lane')return f.laneNewSig? ` 내 전적: 해본 챔을 새 라인에서 처음 잡은 판 ${pctOf(f.laneNew)}%(${f.laneNew.n}판) vs 그 라인 2~3판째 ${pctOf(f.early)}%(${f.early.n}판).` : '';
+  return f.champNewSig? ` 내 전적: 처음 잡는 챔 ${pctOf(f.champNew)}%(${f.champNew.n}판) vs 그 라인 2~3판째 ${pctOf(f.early)}%(${f.early.n}판).` : '';
 }
 function laneRecord(id,lane){const f=famMap[id];const L=f&&f.lane&&f.lane[lane];return L?{n:L.n,w:L.w}:{n:0,w:0};}
 function familiarAlt(cands,primary){
@@ -2689,10 +2694,10 @@ function familiarAlt(cands,primary){
   if(pr.n>0)return '';                               // 근거가 있는 경우만: 1순위가 이 라인 첫 판
   // 대안은 그 라인에서 실제로 절반 이상 이긴 챔만 — 7판 3승인 챔을 '익숙하다'고 권하지 않는다.
   const alt=cands.find(x=>{if(x.c.id===primary.c.id)return false;const r=laneRecord(x.c.id,lane);return r.n>=LANE_MAIN_GAMES&&r.w*2>=r.n;});
-  const head=`<b>${esc(primary.c.kr)}</b>는 ${LANEKR[lane]}에서 처음입니다.${laneFirstSentence()}`;
+  const head=`<b>${esc(topP(primary.c.kr))}</b> ${LANEKR[lane]}에서 처음입니다.${laneFirstSentence(primary.s.games>0?'lane':'champ')}`;
   if(!alt)return head+' <span>이 화면에 이 라인 기록이 많은 챔은 없습니다</span>';
   const ar=laneRecord(alt.c.id,lane);
-  return `${head} 이 라인 기록이 많은 챔 <b>${esc(alt.c.kr)}</b>(${LANEKR[lane]} ${ar.n}판 ${ar.w}승) · ${(primary.s.total-alt.s.total).toFixed(1)}점 차${alt.s.lanerEvidence==='data'?' · 상성 자료 있음':''}`;
+  return `${head} 이 라인 기록이 많은 챔 <b>${esc(alt.c.kr)}</b>(${LANEKR[lane]} ${ar.n}판 ${ar.w}승) · ${Math.abs(primary.s.total-alt.s.total).toFixed(1)}점 ${alt.s.total>primary.s.total?'높음':'낮음'}${alt.s.lanerEvidence==='data'?' · 상성 자료 있음':''}`;
 }
 function anyOwned(){ return Object.values(pool).some(p=>p&&p.comfort>0); }
 
@@ -2725,7 +2730,7 @@ let _axisNeutral=false;                       // 채점 중 축 보정을 끄는
 let _replayCache={}, _trustKey=null, _trustVal=AXIS_NEUTRAL;
 /* 통계·가이드가 새로 들어오면 같은 전적이라도 점수가 달라진다. 캐시 키에 넣는다. */
 function bumpEngineData(){_engineDataVersion++;invalidateSelfCheck();}
-function invalidateSelfCheck(){_replayCache={};_trustKey=null;_trustVal=AXIS_NEUTRAL;_fpfKey=null;}
+function invalidateSelfCheck(){_replayCache={};_trustKey=null;_trustVal=AXIS_NEUTRAL;_fpfKey=null;_laneFactsKey=null;}
 /* [v15] 첫 픽의 실제 비용 — 사용자 자신의 전적으로 잰다.
    분석 탭은 v9부터 "처음 잡는 챔을 줄이세요"를 단정형으로 올리고 있었고(258판에서
    40% vs 65%, p=0.012), 엔진 1순위가 첫 픽인 경우는 4%뿐이다. 첫 픽은 엔진이
@@ -2739,13 +2744,17 @@ function firstPickFact(){
   _fpfKey=key;
   const seen={},F={n:0,w:0},Ea={n:0,w:0};
   for(const m of matches.slice().sort((a,b)=>a.t-b.t)){
+    if(m.pick==null||!byId[m.pick])continue;          // [v24] 못 읽은 픽은 '처음 잡은 챔'이 아니다
     const c=seen[m.pick]||0; const b=c===0?F:c<3?Ea:null;
     if(b){b.n++;if(m.won)b.w++;} seen[m.pick]=c+1;
   }
-  if(F.n<MIN_BUCKET||Ea.n<MIN_BUCKET){_fpfVal=null;return null;}
-  const gap=Ea.w/Ea.n-F.w/F.n, p=propDiffP(F.w,F.n,Ea.w,Ea.n);
-  _fpfVal=(gap>0&&p<=SIG_P)?{first:F,early:Ea,gap,p}:null;
+  _fpfVal=firstPickGate(F,Ea);
   return _fpfVal;
+}
+function firstPickGate(F,Ea){
+  if(F.n<MIN_BUCKET||Ea.n<MIN_BUCKET)return null;
+  const gap=Ea.w/Ea.n-F.w/F.n, p=propDiffP(F.w,F.n,Ea.w,Ea.n);
+  return (gap>0&&p<=SIG_P)?{first:F,early:Ea,gap,p}:null;
 }
 /* [v20] 챔폭(수동 숙련)도 키에 넣는다. score() 는 pool 을 읽는데 키는 전적·가중치만 봐서,
    설정에서 챔폭을 바꿔도 축별 성적표·자동 보정·보정표가 다음 판을 기록할 때까지 옛 값으로
@@ -2762,17 +2771,17 @@ function replayPass(useTrust){
   const key=(useTrust?'T':'N')+selfCheckKey();
   if(_replayCache[key])return _replayCache[key];
   const M=matches.slice().sort((a,b)=>a.t-b.t);
-  const savedFam=famMap, savedLoad=explorationLoad, savedState=state, savedNeutral=_axisNeutral;
+  const savedFam=famMap, savedGate=_fpGateOverride, savedState=state, savedNeutral=_axisNeutral;
   const savedStats=ROLE_STATS, savedPrev=ROLE_STATS_PREV;
-  const acc={}, out=[], flags=[];
+  const acc={}, out=[], FP={n:0,w:0}, EA={n:0,w:0};
   _axisNeutral=!useTrust;
   try{
     M.forEach(m=>{
       const c=byId[m.pick];
       if(c){
         famMap=acc;
-        // 그 시점의 탐색 부하 = 최근 10판 중 사실상 첫 시도였던 챔 종수
-        explorationLoad=new Set(flags.slice(-10).filter(f=>f.started).map(f=>f.id)).size;
+        // 그 시점까지의 판만으로 첫 픽 손해가 뒷받침됐는가(오늘 전적을 미리 보지 않는다)
+        _fpGateOverride=!!firstPickGate(FP,EA);
         state={lane:m.lane,ally:(m.ally||[]).slice(),enemy:(m.enemy||[]).slice(),
                bans:[],laneMark:m.laneMark!=null?m.laneMark:null};
         const hist=statsForMatch(m), tbl=hist?hist.tbl:savedStats;
@@ -2782,14 +2791,14 @@ function replayPass(useTrust){
         }
         const s=score(c);
         out.push({m,won:!!m.won,asOf:hist?hist.how:'today',laner:s.laner,lanerConf:s.lanerConf,total:s.total,base:s.base,tier:s.cTier,
-          team:s.teamAxis,counter:s.counterAxis,
+          team:s.teamAxis,counter:s.counterAxis,fp:s.familiarity,
           hasAlly:state.ally.length>0,hasEnemy:state.enemy.length>0});
       }
-      if(c)flags.push({id:m.pick,started:((acc[m.pick]&&acc[m.pick].n)||0)<=1});
+      if(c){const k=(acc[m.pick]&&acc[m.pick].n)||0, b=k===0?FP:k<3?EA:null; if(b){b.n++;if(m.won)b.w++;}}
       foldMatch(acc,m);
     });
   }finally{
-    famMap=savedFam; explorationLoad=savedLoad; state=savedState; _axisNeutral=savedNeutral;
+    famMap=savedFam; _fpGateOverride=savedGate; state=savedState; _axisNeutral=savedNeutral;
     // 채점 중에 바꿔 끼운 통계를 반드시 되돌린다. 배정 캐시는 옛 표로 푼 값일 수 있어 비운다.
     if(ROLE_STATS!==savedStats||ROLE_STATS_PREV!==savedPrev){ROLE_STATS=savedStats;ROLE_STATS_PREV=savedPrev;_asgKey=null;}
   }
@@ -2948,7 +2957,7 @@ function chips(){
       : `<span class="cls">${CLSKR[c.cls]}</span>`;
     const cls='chip'+(marked?' marked':'')+(side==='bans'?' banned':'');
     return `<span class="${cls}">${nm}${tag}<button class="x" onclick="rmChamp('${side}',${id})" aria-label="${c.kr} 제거">×</button></span>`;}).join('')
-    || `<span style="font-size:11px;color:var(--dimmer)">${side==='bans'?'밴 없음':'픽을 추가하면 정확도가 높아집니다'}</span>`;
+    || `<span style="font-size:11px;color:var(--dimmer)">${side==='bans'?'밴 없음':'픽을 추가하면 조합 계산에 반영됩니다'}</span>`;
   document.getElementById('allyChips').innerHTML=mk(state.ally,'ally');
   document.getElementById('enemyChips').innerHTML=mk(state.enemy,'enemy');
   const bb=document.getElementById('banBox');
@@ -3048,7 +3057,7 @@ function compReadout(){
   /* 적 입력이 적으면 상성 축이 약해진다. 실사용에서 적 4명 이상 입력한 판은
      승률 59%, 3명 이하는 49%였다(그만큼 상성 정보가 결과를 바꾼다). */
   if(state.enemy.length&&state.enemy.length<4)
-    parts.push(`<span class="lackmark">적 ${state.enemy.length}/5 입력 — 더 넣을수록 상성 판정이 정확해집니다</span>`);
+    parts.push(`<span class="lackmark">적 ${state.enemy.length}/5 입력 — 넣은 만큼 상성·조합 계산에 반영됩니다</span>`);
   el.innerHTML=parts.join(' &nbsp;·&nbsp; ');
 }
 
@@ -3145,22 +3154,23 @@ function render(){
     const primary=cands[0];
     const safe=[...cands].sort((a,b)=>b.s.confidence-a.s.confidence||b.s.total-a.s.total)[0];
     const alternates=[];
-    if(safe.c.id!==primary.c.id)alternates.push(`안전 대안 <b>${esc(safe.c.kr)}</b>`);
-    const tie=tieGroup(cands);
+    if(safe.c.id!==primary.c.id)alternates.push(`근거가 가장 많은 후보 <b>${esc(safe.c.kr)}</b>`);
+    const tie=tieGroup(cands,primary);
     const extra=[];
-    if(tie.length>1)extra.push(`<div class="tieline"><b>사실상 동률</b> — ${tie.map(x=>`<b>${esc(x.c.kr)}</b>`).join(' · ')} <span>(차 ${(tie[0].s.total-tie[tie.length-1].s.total).toFixed(1)}점 · ${TIE_BAND}점 안은 엔진이 구분하지 못합니다. 손에 맞는 쪽을 고르세요)</span></div>`);
+    if(tie.length>1){const ts=tie.map(x=>x.s.total);
+      extra.push(`<div class="tieline"><b>사실상 동률</b> — ${tie.map(x=>`<b>${esc(x.c.kr)}</b>`).join(' · ')} <span>(지금 픽과 ${TIE_BAND}점 안 · 최대 ${(Math.round((Math.max(...ts)-Math.min(...ts))*10)/10).toFixed(1)}점 차 — 엔진이 구분하지 못합니다. 손에 맞는 쪽을 고르세요)</span></div>`);}
     if(!state.ally.length&&!state.enemy.length)extra.push(`<div class="tieline">아직 픽 정보 없음 — <b>숙련·메타만으로</b> 정렬했습니다. 이 두 값은 패치 동안 거의 안 바뀌어 첫 화면은 매번 같습니다. 아군·상대가 잡히면 다시 보세요.</div>`);
     const fa=familiarAlt(cands,primary);
     if(fa)extra.push(`<div class="tieline">${fa}</div>`);
     const cl=counterLine(cands,primary);
     if(cl)extra.push(`<div class="counterline">${cl}</div>`);
     summary.className='decision-summary';
-    summary.innerHTML=`<div><div class="eyebrow">지금 픽</div><div class="pick">${primary.c.kr}</div></div><div class="signal"><b>${Math.round(primary.s.total)}점 · 신뢰 ${primary.s.confidence}%</b><br>${evidenceText(primary.s)}${primary.s.metaKnown?` · 보정 승률 ${primary.s.adjustedWR.toFixed(2)}%`:''}${primary.s.trend!=null&&Math.abs(primary.s.trend)>=TREND_BADGE?` · ${META_SNAPSHOT.prevPatch||'직전 패치'} 대비 ${primary.s.trend>0?'+':''}${primary.s.trend.toFixed(2)}%p(판 평균 제외)`:''}${primary.s.cBan>=15?' · 밴 위험 높음':''}</div>${alternates.length?`<div class="alts">${alternates.join(' &nbsp;·&nbsp; ')}</div>`:''}${extra.join('')}`;
+    summary.innerHTML=`<div><div class="eyebrow">지금 픽</div><div class="pick">${primary.c.kr}</div></div><div class="signal"><b>${Math.round(primary.s.total)}점 · <span title="점수 계산에 쓴 근거의 양(통계 표본·입력한 픽 수·라인 상대 확신·통계 신선도)을 25~95 로 매긴 값입니다. 이길 확률이 아닙니다.">근거 ${primary.s.confidence}</span></b><br>${evidenceText(primary.s)}${primary.s.metaKnown?` · 보정 승률 ${primary.s.adjustedWR.toFixed(2)}%`:''}${primary.s.trend!=null&&Math.abs(primary.s.trend)>=TREND_BADGE?` · ${META_SNAPSHOT.prevPatch||'직전 패치'} 대비 ${primary.s.trend>0?'+':''}${primary.s.trend.toFixed(2)}%p(판 평균 제외)`:''}${primary.s.cBan>=15?' · 밴 위험 높음':''}</div>${alternates.length?`<div class="alts">${alternates.join(' &nbsp;·&nbsp; ')}</div>`:''}${extra.join('')}`;
   }else if(summary){summary.className='';summary.innerHTML='';}
   renderLogBar();
   const box=document.getElementById('results');
   if(!cands.length){box.innerHTML=`<div class="empty">이 라인에 등록된 챔피언이 없습니다.<br>설정에서 챔폭을 추가하거나 <b>메타 중심</b> 모드로 바꿔주세요.</div>`;return;}
-  const tieTop=Math.max(...cands.map(x=>x.s.total)), tieIds=new Set(tieGroup(cands).map(x=>x.c.id));
+  const tieRef=cands[0], tieIds=new Set(tieGroup(cands,tieRef).map(x=>x.c.id));
   box.innerHTML=cands.map((o,i)=>{
     const c=o.c,s=o.s;
     const notes=[...s.teamNotes,...s.cNotes];
@@ -3178,9 +3188,10 @@ function render(){
     if(i===0)badge+=familiarBumped
       ? `<span class="bd-type fam" title="점수는 ${familiarBumped.over}가 ${familiarBumped.cost.toFixed(1)}점 높지만, 손에 익은 픽 우선이 켜져 있어 이 라인에서 ${familiarBumped.games}판(전체 ${familiarBumped.total}판) 해본 이 챔을 위로 올렸습니다">손에 익은 픽 · −${familiarBumped.cost.toFixed(1)}점</span>`
       : `<span class="bd-type">종합 1순위</span>`;
-    else if(tieIds.has(c.id))badge+=`<span class="bd-type tie" title="1순위와 ${(tieTop-s.total).toFixed(1)}점 차 — ${TIE_BAND}점 안은 엔진이 구분하지 못합니다">동률권 · −${(tieTop-s.total).toFixed(1)}점</span>`;
+    else if(tieIds.has(c.id)){const d=Math.round((s.total-tieRef.s.total)*10)/10, ds=(d>0?'+':d<0?'−':'±')+Math.abs(d).toFixed(1);
+      badge+=`<span class="bd-type tie" title="지금 픽(${esc(tieRef.c.kr)})과 ${Math.abs(d).toFixed(1)}점 차 — ${TIE_BAND}점 안은 엔진이 구분하지 못합니다">동률권 · ${ds}점</span>`;}
     else if(topCounter!=null&&s.counterAxis===topCounter&&state.enemy.length)badge+=`<span class="bd-type counter">카운터픽</span>`;
-    else if(topConfidence!=null&&s.confidence===topConfidence)badge+=`<span class="bd-type safe">안전픽</span>`;
+    else if(topConfidence!=null&&s.confidence===topConfidence)badge+=`<span class="bd-type safe" title="점수 계산에 쓴 근거의 양(통계 표본·입력한 픽 수·라인 상대 확신·통계 신선도)을 25~95 로 매긴 값입니다. 이길 확률이 아닙니다. 이 값이 높다고 더 이긴다는 것은 측정되지 않았습니다.">근거 최다</span>`;
     else if(mode!=='meta'&&s.base===topComfort)badge+=`<span class="bd-type mastery">숙련픽</span>`;
     if(s.metaKnown&&s.statReliability>=.85)badge+=`<span class="bd-type evidence">표본 탄탄</span>`;
     if(s.metaKnown&&s.cBan>=15)badge+=`<span class="bd-type banrisk">밴 주의</span>`;
@@ -3210,13 +3221,11 @@ function render(){
     }
     /* [v9.1] 첫 픽 배지에 '왜 지금은 미루는 게 나은지'를 붙인다. 감점이 붙는데
        이유가 안 보이면 사용자는 엔진이 고장났다고 느낀다. */
-    if(s.laneFirst)badge+=`<span class="bd-first" title="이 챔은 ${s.games}판 해봤지만 ${LANEKR[state.lane]}에서는 처음입니다.${laneFirstSentence()} 점수에는 넣지 않았습니다.">${LANEKR[state.lane]} 첫 판</span>`;
+    if(s.laneFirst)badge+=`<span class="bd-first" title="이 챔은 ${s.games}판 해봤지만 ${LANEKR[state.lane]}에서는 처음입니다.${laneFirstSentence('lane')} 점수에는 넣지 않았습니다.">${LANEKR[state.lane]} 첫 판</span>`;
     else if(s.firstPick){
       const fpf=firstPickFact();
       badge+=fpf
-        ? `<span class="bd-first hot" title="내 전적 — 처음 잡는 챔 ${fpf.first.w}승 ${fpf.first.n-fpf.first.w}패, 2~3판째 ${fpf.early.w}승 ${fpf.early.n-fpf.early.w}패 (우연일 확률 ${fpf.p<0.01?'1% 미만':Math.round(fpf.p*100)+'%'})${s.familiarity<0?` · 지금 새 챔 ${explorationLoad}종 진행중`:''}">첫 픽 · 내 첫 픽 승률 ${Math.round(fpf.first.w/fpf.first.n*100)}% <small>vs 2~3판째 ${Math.round(fpf.early.w/fpf.early.n*100)}%</small></span>`
-        : s.familiarity<0
-        ? `<span class="bd-first" title="새로 시작한 챔이 이미 ${explorationLoad}종 — 한 번에 하나씩 늘리는 편이 유리합니다">첫 픽 · 탐색 ${explorationLoad}종 진행중</span>`
+        ? `<span class="bd-first hot" title="내 전적 — 처음 잡는 챔 ${fpf.first.w}승 ${fpf.first.n-fpf.first.w}패, 2~3판째 ${fpf.early.w}승 ${fpf.early.n-fpf.early.w}패 (우연일 확률 ${fmtP(fpf.p)})${s.familiarity<0?` · 점수 −${FIRST_PICK_PENALTY}`:''}">첫 픽 · 내 첫 픽 승률 ${Math.round(fpf.first.w/fpf.first.n*100)}% <small>vs 2~3판째 ${Math.round(fpf.early.w/fpf.early.n*100)}%</small></span>`
         : `<span class="bd-first">첫 픽</span>`;
     }
     // 등록 숙련도가 실제 성과로 조정된 경우 그 사실을 드러낸다.
@@ -3243,7 +3252,7 @@ function render(){
       </div>
       <div class="rscore">
         <div class="n mono">${Math.round(s.total)}</div>
-        <div class="bd mono">${bd}</div><div class="bd-confidence">신뢰 ${s.confidence}%</div>
+        <div class="bd mono">${bd}</div><div class="bd-confidence" title="점수 계산에 쓴 근거의 양(통계 표본·입력한 픽 수·라인 상대 확신·통계 신선도)을 25~95 로 매긴 값입니다. 이길 확률이 아닙니다.">근거 ${s.confidence}</div>
       </div>
     </article>`;
   }).join('');
@@ -3385,14 +3394,14 @@ function renderCfg(){
       <div class="poolnote" style="margin-top:7px"><b>메타 중심</b>: 역할 통계·팀 조합·상성을 계산합니다. <b>숙련 가중</b>: 아래 숙련도를 함께 반영합니다. <b>내 챔폭만</b>: 숙련도 0 초과인 챔피언만 비교합니다.</div>
       <label class="ffrow"><input type="checkbox" ${weights.familiarFirst?'checked':''} onchange="setFamiliarFirst(this.checked)">
         <span><b>손에 익은 픽 우선</b> <span class="ffnote">— 점수 차이가 ${FAMILIAR_BAND}점 이내면 더 많이 해본 챔을 위로</span></span></label>
-      <div class="poolnote ffwarn">이건 <b>근거가 확실해서 넣은 기능이 아닙니다.</b> 전적에서 추천을 벗어난 판이 더 좋긴 했지만(1순위 50% vs 이탈 80%, 우연일 확률 2%), 그건 <b>벗어나기로 고른 판</b>이라 편향이 큽니다. 숙련 판수 자체는 승패를 가르지 못했고(순위 일치도 0.50 — 동전던지기), 숙련 가중치를 올리는 설계 4종도 전부 오차 안이었습니다. 그래서 <b>점수는 건드리지 않고 순서만</b> 바꾸며, 기본은 꺼둡니다.</div>
+      <div class="poolnote ffwarn">이건 <b>근거가 확실해서 넣은 기능이 아닙니다.</b> 추천을 벗어난 판의 성적은 <b>벗어나기로 고른 판</b>이라 편향이 크고, 숙련 가중치를 올리는 설계는 채점 재연에서 오차 안이었습니다. ${ffAxisLine()}그래서 <b>점수는 건드리지 않고 순서만</b> 바꾸며, 기본은 꺼둡니다. 지금 내 전적의 수치는 분석 탭의 <b>추천대로 골랐을 때</b>·<b>축별 성적표</b>(숙련)에 있습니다.</div>
     </div>
     <div class="grp"><div class="gl">목표</div>
       <div class="scopetog">
         <button aria-pressed="${(weights.goal||'allround')==='allround'}" class="${(weights.goal||'allround')==='allround'?'on':''}" onclick="setGoal('allround')">전 포지션 숙련</button>
         <button aria-pressed="${weights.goal==='winrate'}" class="${weights.goal==='winrate'?'on':''}" onclick="setGoal('winrate')">승률 우선</button>
       </div>
-      <div class="poolnote" style="margin-top:7px"><b>전 포지션 숙련</b>: 라인을 줄이라는 조언을 하지 않고, 라인마다 주력을 좁히는 쪽으로 안내합니다. <b>승률 우선</b>: 잘 되는 라인에 집중하라고 안내합니다. 추천 점수 계산은 두 경우 모두 동일하며, <b>분석 탭의 조언만</b> 달라집니다.</div>
+      <div class="poolnote" style="margin-top:7px"><b>전 포지션 숙련</b>: 라인을 줄이라는 조언을 하지 않고, 라인 안에서 갈리는 챔과 흩어진 라인을 짚어줍니다. <b>승률 우선</b>: 잘 되는 라인에 집중하라고 안내합니다. 추천 점수 계산은 두 경우 모두 동일하며, <b>분석 탭의 조언만</b> 달라집니다.</div>
     </div>
     <div class="grp"><div class="gl">가중치 ${m==='meta'?'<span style="color:var(--dimmer);font-weight:500">(메타 중심에서는 숙련 슬라이더를 근거가 적을수록 줄여 35~85%만 반영)</span>':''}</div>
       ${wRow('comfort','숙련도')}${wRow('tier','승률(참조)')}${wRow('team','팀 시너지')}${wRow('counter','상성/스킬')}
@@ -3597,15 +3606,54 @@ function propDiffP(w1,n1,w2,n2){
 /* [v13] 두 집단의 평균이 다른가 — Welch 근사(정규). 성과 등급은 순서형이라
    엄밀히는 순위검정이 맞지만, 등급값이 0..1로 촘촘하고 표본이 15판 이상일 때
    차이가 크지 않다. 표본이 작으면 아래에서 아예 판정을 포기한다. */
+/* [v24] 정규 근사를 Welch–Satterthwaite 자유도의 t 분포로 바꾸고, 묶음마다 MIN_BUCKET 판을 요구한다.
+   정규 근사는 작은 표본에서 p 를 크게 과소평가했다 — 398판 시점에 진 판 6판(5판이 'bad')으로
+   p=0.022(×2=0.043)가 나와 진단 카드가 "진 판·이긴 판 안에서도 성과가 내려갔습니다"라고 단정했다.
+   t 분포(자유도 5.8)로는 p=0.063(×2=0.13). 3판끼리 등급이 모두 같으면 p≈0 이 나오던 것도 막는다. */
+function betacf(a,b,x){
+  let qab=a+b,qap=a+1,qam=a-1,c=1,d=1-qab*x/qap; if(Math.abs(d)<1e-30)d=1e-30; d=1/d; let h=d;
+  for(let m=1;m<=200;m++){const m2=2*m;
+    let aa=m*(b-m)*x/((qam+m2)*(a+m2)); d=1+aa*d; if(Math.abs(d)<1e-30)d=1e-30; c=1+aa/c; if(Math.abs(c)<1e-30)c=1e-30; d=1/d; h*=d*c;
+    aa=-(a+m)*(qab+m)*x/((a+m2)*(qap+m2)); d=1+aa*d; if(Math.abs(d)<1e-30)d=1e-30; c=1+aa/c; if(Math.abs(c)<1e-30)c=1e-30; d=1/d;
+    const del=d*c; h*=del; if(Math.abs(del-1)<3e-12)break;}
+  return h;
+}
+function lnGamma(z){const g=[76.18009172947146,-86.50532032941677,24.01409824083091,-1.231739572450155,0.1208650973866179e-2,-0.5395239384953e-5];
+  let x=z,y=z,t=x+5.5; t-=(x+0.5)*Math.log(t); let ser=1.000000000190015; for(const c of g)ser+=c/++y; return -t+Math.log(2.5066282746310005*ser/x);}
+function betaInc(a,b,x){                      // 정규화 불완전 베타 I_x(a,b)
+  if(x<=0)return 0; if(x>=1)return 1;
+  const bt=Math.exp(lnGamma(a+b)-lnGamma(a)-lnGamma(b)+a*Math.log(x)+b*Math.log(1-x));
+  return x<(a+1)/(a+b+2)?bt*betacf(a,b,x)/a:1-bt*betacf(b,a,1-x)/b;
+}
+const tTwoSidedP=(t,df)=>clamp(betaInc(df/2,0.5,df/(df+t*t)),0,1);
 function meanDiffP(A,B){
-  if(!A||!B||A.length<3||B.length<3)return null;
+  if(!A||!B||A.length<MIN_BUCKET||B.length<MIN_BUCKET)return null;
   const mu=a=>a.reduce((s,x)=>s+x,0)/a.length;
   const va=a=>{const m=mu(a);return a.reduce((s,x)=>s+(x-m)*(x-m),0)/(a.length-1);};
-  const se=Math.sqrt(va(A)/A.length+va(B)/B.length);
-  if(!(se>0))return null;
-  return clamp(2*(1-normCdf(Math.abs(mu(A)-mu(B))/se)),0,1);
+  const qa=va(A)/A.length, qb=va(B)/B.length, se=Math.sqrt(qa+qb);
+  if(!(se>1e-9))return null;                  // 부동소수 오차로 생기는 0이 아닌 분산은 분산이 아니다
+  const df=(qa+qb)**2/((qa*qa)/(A.length-1)+(qb*qb)/(B.length-1));
+  return tTwoSidedP(Math.abs(mu(A)-mu(B))/se,df);
 }
 const SIG_P=0.05;                         // 이 이하일 때만 단정형 조언으로 올린다
+/* [v24] p 표시를 한 곳에서. 반올림하면 p=0.052 가 '5%'(유의해 보임)로, 1 로 잘린 p 가 '100%'로 나왔다.
+   10% 미만은 소수 한 자리이고, 유의 여부가 표시에서 뒤집히지 않도록 유의하면 내림·아니면 올림한다. */
+/* [v24] 설정의 '손에 익은 픽 우선' 경고에 박혀 있던 '순위 일치도 0.50'을 지금 전적으로 잰 값으로. */
+function ffAxisLine(){
+  try{
+    const x=axisReport().find(a=>a.k==='comfort');
+    if(!x||x.auc==null)return '';
+    const iv=(x.lo!=null&&x.hi!=null)?`, 95% 구간 ${x.lo.toFixed(2)}~${x.hi.toFixed(2)}`:'';
+    return `지금 전적(${x.n}판)에서 숙련 축의 순위 일치도는 <b>${x.auc.toFixed(2)}</b>${iv}입니다${x.lo!=null&&x.lo<=0.5&&x.hi>=0.5?' — 동전던지기(0.50)와 구분되지 않습니다':''}. `;
+  }catch(e){return '';}
+}
+function fmtP(p){
+  if(p==null||!isFinite(p))return '—';
+  if(p<0.01)return '1% 미만';
+  if(p>=0.995)return '99% 이상';
+  if(p<0.1){const v=(p<=SIG_P?Math.floor(p*1000):Math.ceil(p*1000))/10;return v.toFixed(1)+'%';}
+  return Math.round(p*100)+'%';
+}
 /* 여러 후보 중 '가장 나쁜 것'을 골라 놓고 그 하나만 검정하면 우연히 걸릴 확률이
    후보 수만큼 커진다(다중 비교). 5개 라인을 뒤져 최악을 집었다면 p를 5배로 본다.
    보수적이지만, 이 앱이 하는 말은 사용자의 행동을 바꾸는 조언이라 이쪽이 맞다. */
@@ -3683,6 +3731,12 @@ function analysisModel(){
   M.forEach(m=>{const c=seen[m.pick]||0;const b=c===0?exp.first:c<3?exp.early:exp.known;
     b.n++;if(m.won)b.w++;seen[m.pick]=c+1;});
   out.exp=exp;
+  /* [v24] '주력을 좁히면 숙련이 쌓여 오른다'를 여러 곳에서 사실처럼 말했다. 잴 수 있는 형태는
+     '그 챔 4판째 이상이 2~3판째보다 이기는가'다 — 398판에서 52%(271판) vs 62%(71판), p=0.15 로
+     오히려 반대 방향이었다. 이 값이 유의하게 위일 때만 그 조언을 한다. */
+  out.expGain=(exp.early.n>=MIN_BUCKET&&exp.known.n>=MIN_BUCKET)?(()=>{
+    const p=propDiffP(exp.known.w,exp.known.n,exp.early.w,exp.early.n);
+    return {p,up:p!=null&&p<=SIG_P&&exp.known.w/exp.known.n>exp.early.w/exp.early.n};})():null;
 
   // 라인 집중도 + 라인별 성장(전반 vs 후반) + 라인 안에서의 주력/처분 후보
   const ln={};
@@ -3694,11 +3748,17 @@ function analysisModel(){
     const per={};
     g.forEach(m=>{const r=per[m.pick]=per[m.pick]||{n:0,w:0};r.n++;if(m.won)r.w++;});
     const ranked=Object.entries(per).map(([id,r])=>({id:+id,...r})).sort((a,b)=>b.n-a.n);
+    /* [v24] '유지/정리'는 3판 2승이면 붙던 꼬리표였다(60%/40% 문턱, 검정 없음). 이제 그 라인의 나머지 판과
+       비교해 다중 비교 보정(selP) 후에도 유의할 때만 붙인다. 나머지 3판 이상 챔은 전적만 보여준다. */
+    const tested=ranked.filter(c=>c.n>=3).map(c=>{
+      const rn=v.n-c.n, rw=v.w-c.w, p=rn?selP(propDiffP(c.w,c.n,rw,rn),ranked.filter(x=>x.n>=3).length):null;
+      return {...c,p,dir:(p!=null&&p<=SIG_P)?(c.w/c.n>rw/rn?'keep':'drop'):null};});
     return {k,n:v.n,w:v.w,ch:v.ch.size,
       early:{n:early.length,w:early.filter(m=>m.won).length},
       late:{n:late.length,w:late.filter(m=>m.won).length},
-      keep:ranked.filter(c=>c.n>=3&&c.w/c.n>=0.6),
-      drop:ranked.filter(c=>c.n>=3&&c.w/c.n<0.4),
+      keep:tested.filter(c=>c.dir==='keep'),
+      drop:tested.filter(c=>c.dir==='drop'),
+      plain:tested.filter(c=>!c.dir),
       once:ranked.filter(c=>c.n===1).length, champs:ranked};
   }).sort((a,b)=>b.n-a.n);
 
@@ -3829,6 +3889,10 @@ function analysisModel(){
         need:gamesToDecide(w(top1),top1.length,w(devi),devi.length,1),
         famTop1:mean(top1,m=>playedBefore.get(m)),
         famDevi:mean(devi,m=>playedBefore.get(m)),
+        /* [v24] 두 평균의 차이도 검정한다 — 판수·점수 차이를 검정 없이 '더 손에 익은 챔으로 갔다',
+           '점수가 더 낮았다'로 말했다. */
+        famP:meanDiffP(top1.map(m=>playedBefore.get(m)),devi.map(m=>playedBefore.get(m))),
+        scoreP:meanDiffP(snap(top1).map(m=>m.scoreSnapshot.total),snap(devi).map(m=>m.scoreSnapshot.total)),
         coverage:T.length/M.length
       };
     }
@@ -3905,15 +3969,20 @@ function analysisModel(){
        '알고 시작한' 은 확정(0.75 이상)만 — 3% 짜리 추정을 안 것으로 치지 않는다. */
     const lanerKnown=new Map();
     M.forEach(m=>{lanerKnown.set(m,!!(m.enemy||[]).length&&oppConf(m)>=0.75);});
+    /* [v24] 메모는 내 전적에서 잰 것만 말한다. 첫 픽 손해가 뒷받침되지 않으면 그렇다고 적는다. */
+    const fpf0=firstPickFact();
+    const fpNote=fpf0
+      ? `처음 잡는 판이 늘었습니다 — 내 전적에서 처음 잡는 챔 ${Math.round(fpf0.first.w/fpf0.first.n*100)}%(${fpf0.first.n}판) vs 2~3판째 ${Math.round(fpf0.early.w/fpf0.early.n*100)}%(${fpf0.early.n}판)`
+      : '처음 잡는 판이 늘었습니다 — 다만 첫 픽이 더 진다는 것은 내 전적에서 아직 확인되지 않았습니다';
     const items=[
       cmp('처음 잡는 챔 비율',m=>firstFlag.get(m),'behavior',(a,b)=>a>b,
-        '새 챔이 늘면 단기 승률은 떨어진다 — 늘리는 건 좋지만 한 번에 하나씩'),
+        fpNote),
       cmp('상대를 4명 이상 입력한 판',m=>(m.enemy||[]).length>=4,'behavior',(a,b)=>a<b,
         '입력이 줄면 상성·조합 계산이 그만큼 꺼진 채로 추천된다'),
       cmp('내 라인 상대를 알고 시작한 판',m=>lanerKnown.get(m),'behavior',(a,b)=>a<b,
         '맞라인을 안 넣으면 라인 상성이 통째로 꺼진다'),
       cmp('한 세션 3판째 이후',m=>ordFlag.get(m)>=2,'behavior',(a,b)=>a>b,
-        '길게 이어서 하면 뒤 판의 승률이 떨어질 수 있다'),
+        '한 세션 뒤쪽 판의 비중이 늘었습니다 — 이 비교만으로 피로 탓이라고 할 수는 없습니다'),
       cmp('팀 문제로 표시한 판',m=>isUncontrolled(m),'context',(a,b)=>a>b,
         '표시가 늘었다면 체감이 나빠진 이유일 수 있다(자기 신고라 해석은 조심)',canFlagTeam),
     ].filter(Boolean);
@@ -3991,8 +4060,9 @@ function analysisModel(){
        나눠 보면 진 판 0.373→0.389, 이긴 판 0.787→0.796 으로 둘 다 안 떨어졌다.
        구성이 바뀐 것이지 플레이가 무너진 게 아니다. 판정은 결과가 같은 판끼리만
        비교한다(다중 비교 2건). */
-    const declined=dropped({...fLost,p:fLost.p!=null?selP(fLost.p,2):null})
-                 ||dropped({...fWon,p:fWon.p!=null?selP(fWon.p,2):null});
+    const lostDown=dropped({...fLost,p:fLost.p!=null?selP(fLost.p,2):null}),
+          wonDown=dropped({...fWon,p:fWon.p!=null?selP(fWon.p,2):null});
+    const declined=lostDown||wonDown;
     const wrDown=rw/R.length<bw/B.length;
     out.diag_form={
       enough,all:fAll,lost:fLost,won:fWon,
@@ -4005,7 +4075,7 @@ function analysisModel(){
          이긴 쪽 비교가 아예 불가능한데도(meanDiffP 가 null) 카드는 "같은 결과의
          판끼리 비교하면 성과는 그대로"라고 양쪽을 다 본 것처럼 말했다.
          실제로 271판 시점에 이긴 판이 1판이었다. 어느 쪽을 실제로 쟀는지 밝힌다. */
-      testedLost:fLost.p!=null, testedWon:fWon.p!=null,
+      testedLost:fLost.p!=null, testedWon:fWon.p!=null, lostDown, wonDown,
       verdict:!enough?'unknown':declined?'decline':wrDown?'held':'unknown'
     };
     out.diag={
@@ -4053,7 +4123,7 @@ function analysisModel(){
       p:propDiffP(inp4.w,inp4.n,inpLow.w,inpLow.n),
       need:gamesToDecide(inp4.w,inp4.n,inpLow.w,inpLow.n,1),
       d:`상대를 4명 이상 넣은 판 <b>${Math.round(inp4.w/inp4.n*100)}%</b>(${inp4.n}판) vs 거의 안 넣은 판 <b>${Math.round(inpLow.w/inpLow.n*100)}%</b>(${inpLow.n}판).`,
-      act:'정보를 넣을수록 추천 정확도가 올라갑니다.'});
+      act:'입력한 만큼 상성·조합 계산이 켜집니다. 다만 이 승률 차이가 입력 덕인지는 이 비교로 알 수 없습니다 — 드래프트를 끝까지 지켜볼 여유가 있던 판일 수도 있습니다.'});
   }
   if(exp.first.n>=MIN_BUCKET&&exp.early.n>=MIN_BUCKET){
     const gap=(exp.early.w/exp.early.n-exp.first.w/exp.first.n)*100;
@@ -4061,7 +4131,7 @@ function analysisModel(){
       p:propDiffP(exp.first.w,exp.first.n,exp.early.w,exp.early.n),
       need:gamesToDecide(exp.first.w,exp.first.n,exp.early.w,exp.early.n,1),
       d:`처음 잡는 챔 <b>${Math.round(exp.first.w/exp.first.n*100)}%</b>(${exp.first.n}판) vs 2~3판째 <b>${Math.round(exp.early.w/exp.early.n*100)}%</b>(${exp.early.n}판).`,
-      act:'새 챔은 한 번에 하나씩만 늘리는 편이 유리합니다.'});
+      act:'새 챔을 꺼낼 때는 첫 판의 이 손해를 감안하세요. 추천도 이 차이가 뒷받침될 때만 첫 픽에 감점을 붙입니다.'});
   }
   const big=out.lanes.filter(l=>l.n>=MIN_BUCKET);
   const goal=(weights.goal==='winrate')?'winrate':'allround';
@@ -4083,14 +4153,15 @@ function analysisModel(){
         const w=worst;
         const keep=w.keep.map(c=>`<b>${champName(c.id)}</b> ${Math.round(c.w/c.n*100)}%`).join(', ');
         const drop=w.drop.map(c=>`<b>${champName(c.id)}</b> ${Math.round(c.w/c.n*100)}%`).join(', ');
-        ins.push({t:`${topP(LANEKR[w.k])} 라인이 아니라 챔 문제입니다`,
+        ins.push({t:`${topP(LANEKR[w.k])} 다른 라인보다 확실히 낮습니다`,
           obs:`${topP(LANEKR[w.k])} 다른 라인보다 낮습니다`,
           p:selP(propDiffP(best.w,best.n,worst.w,worst.n),big.length),
           need:gamesToDecide(best.w,best.n,worst.w,worst.n,big.length),
           d:`${LANEKR[w.k]} 전체 <b>${Math.round(w.w/w.n*100)}%</b>(${w.n}판) vs 가장 높은 ${LANEKR[best.k]} <b>${Math.round(best.w/best.n*100)}%</b>(${best.n}판).`
-            +(keep?` 잘 되는 픽은 ${keep}`:' 아직 자리잡은 픽이 없고')
-            +(drop?`, 발목 잡는 픽은 ${drop}입니다.`:'.'),
-          act:'라인을 줄이는 대신 <b>이 라인 주력을 2~3개로 좁히면</b> 승률과 숙련을 같이 올릴 수 있습니다.'});
+            +((keep||drop)
+              ? (keep?` 이 라인에서 확실히 잘 되는 픽은 ${keep}`:'')+(keep&&drop?', ':(keep?'.':' '))+(drop?`확실히 안 되는 픽은 ${drop}입니다.`:'')
+              : ' 라인 안에서 특정 챔이 원인이라고 할 만큼 갈린 픽은 아직 없습니다.'),
+          act:out.expGain&&out.expGain.up?'내 전적에서 같은 챔 4판째 이상이 2~3판째보다 확실히 이깁니다 — 이 라인에서도 주력을 좁히는 쪽이 이 결과와 맞습니다.':''});
       }
     }
   }
@@ -4098,9 +4169,9 @@ function analysisModel(){
   if(goal==='allround'){
     const scattered=out.lanes.filter(l=>l.n>=MIN_BUCKET&&l.n/l.ch<2.4)
       .sort((a,b)=>a.n/a.ch-b.n/b.ch)[0];
-    if(scattered)ins.push({t:`${LANEKR[scattered.k]} 주력을 좁히세요`,kind:'fact',
+    if(scattered)ins.push({t:`${LANEKR[scattered.k]}에 챔이 흩어져 있습니다`,kind:'fact',
       d:`${scattered.n}판에 <b>${scattered.ch}종</b>을 썼습니다(판당 ${(scattered.n/scattered.ch).toFixed(1)}판).`
-        +` 포지션을 넓히려면 라인 수가 아니라 <b>라인마다의 주력 수</b>를 줄여야 숙련이 쌓입니다.`});
+        +(out.expGain&&out.expGain.up?` 내 전적에서 같은 챔 4판째 이상이 2~3판째보다 확실히 이기므로, 라인마다의 주력 수를 줄이는 쪽이 이 결과와 맞습니다.`:'')});
     const growing=out.lanes.filter(l=>l.early.n>=4&&l.late.n>=4)
       .map(l=>({l,d:(l.late.w/l.late.n-l.early.w/l.early.n)*100}))
       .filter(x=>x.d>=20).sort((a,b)=>b.d-a.d)[0];
@@ -4159,8 +4230,7 @@ function analysisModel(){
   if(out.opp.none.n>=MIN_BUCKET&&out.opp.sure.n>=MIN_BUCKET){
     const share=out.opp.none.n/(out.opp.none.n+out.opp.sure.n+out.opp.guess.n);
     if(share>=0.2)ins.push({t:'내 라인 상대를 입력하지 않은 판이 많습니다',kind:'fact',
-      d:`상대를 넣은 판 중 <b>${Math.round(share*100)}%</b>에서 내 라인 상대가 빠져 있어 상성 계산이 꺼진 채로 추천됐습니다.`
-        +` 다른 라인 픽보다 <b>맞라인 한 명</b>을 먼저 넣는 편이 추천을 가장 많이 바꿉니다.`});
+      d:`상대를 넣은 판 중 <b>${Math.round(share*100)}%</b>에서 내 라인 상대가 빠져 있어 라인 상성 계산이 꺼진 채로 추천됐습니다.`});
   }
   /* [v9] 엔진이 스스로 틀렸다고 말할 수 있어야 한다. 점수가 높을수록 이겨야
      정상인데, 실제로 역전돼 있으면 사용자가 점수를 덜 믿도록 알려준다. */
@@ -4171,12 +4241,13 @@ function analysisModel(){
       p:propDiffP(out.calib.high.w,out.calib.high.n,out.calib.low.w,out.calib.low.n),
       need:gamesToDecide(out.calib.high.w,out.calib.high.n,out.calib.low.w,out.calib.low.n,1),
       d:`점수 상위 절반 <b>${Math.round(hi*100)}%</b>(${out.calib.high.n}판) vs 하위 절반 <b>${Math.round(lo*100)}%</b>(${out.calib.low.n}판)로 방향이 뒤집혀 있습니다.`,
-      act:'점수는 후보를 좁히는 용도로만 쓰고, 같은 라인 안에서 손에 익은 픽을 고르세요.'});
+      act:'점수는 후보를 좁히는 용도로만 쓰세요.'});
   }
+  /* [v24] '한 번만 잡고 버린 챔'의 승률은 사후 묶음이다 — 이겼으면 계속 잡았을 테니(생존 편향)
+     낮게 나올 수밖에 없다. 개수만 세고, 승률은 그 판 당시 기준으로 센 첫 픽 비교(위)에 맡긴다. */
   if(out.oneOff.length>=8){
-    const ow=out.oneOff.filter(c=>c.w).length;
-    ins.push({t:'한 번만 잡고 버린 챔이 많습니다',kind:'fact',
-      d:`${out.oneOff.length}종 · 합계 <b>${Math.round(ow/out.oneOff.length*100)}%</b>. 챔을 3~4개로 좁히면 숙련이 쌓입니다.`});
+    ins.push({t:'한 번만 잡고 그친 챔이 많습니다',kind:'fact',
+      d:`<b>${out.oneOff.length}종</b>을 한 판씩만 했습니다. 이 묶음의 승률은 보여주지 않습니다 — 이긴 챔은 계속 잡게 되니 사후에 모으면 낮게 나올 수밖에 없습니다. 처음 잡는 판의 실제 성적은 '처음 잡는 챔' 비교를 보세요.`});
   }
   return out;
 }
@@ -4204,11 +4275,11 @@ function renderAnalysis(){
     verdict=`<div class="verdict ${!notable?'calm':up?'good':'warn'}">`
       +(!notable
         ? `최근 ${n}판 <b>${l}%</b>는 전체 평균 <b>${b}%</b> 기준 <b>정상 변동 범위</b>입니다`
-          +(a.last10P!=null?` (이 정도가 나올 확률 ${Math.round(a.last10P*100)}%)`:'')
+          +(a.last10P!=null?` (이 정도가 나올 확률 ${fmtP(a.last10P)})`:'')
           +`. ${n}판으로는 실력 변화를 판단할 수 없습니다 — 30판 이상 쌓고 보세요.`
         : up
-        ? `최근 ${n}판 <b>${l}%</b>는 전체 평균 <b>${b}%</b> 대비 <b>이례적으로 좋습니다</b> (우연일 확률 ${Math.round(a.last10P*100)}%). 다만 ${n}판은 여전히 적으니, 지금 잘 되는 챔·라인을 유지하면서 30판까지 지켜보세요.`
-        : `최근 ${n}판 <b>${l}%</b>는 전체 평균 <b>${b}%</b> 대비 <b>이례적으로 나쁩니다</b> (우연일 확률 ${Math.round(a.last10P*100)}%). 아래 지표를 점검해 보세요.`)
+        ? `최근 ${n}판 <b>${l}%</b>는 전체 평균 <b>${b}%</b> 대비 <b>이례적으로 좋습니다</b> (우연일 확률 ${fmtP(a.last10P)}). 다만 ${n}판은 여전히 적으니, 지금 잘 되는 챔·라인을 유지하면서 30판까지 지켜보세요.`
+        : `최근 ${n}판 <b>${l}%</b>는 전체 평균 <b>${b}%</b> 대비 <b>이례적으로 나쁩니다</b> (우연일 확률 ${fmtP(a.last10P)}). 아래 지표를 점검해 보세요.`)
       +`</div>`;
   }
 
@@ -4223,13 +4294,13 @@ function renderAnalysis(){
   const insights=(solid.length
     ? `<div class="logsec">이렇게 하면 오릅니다</div>`+solid.map((x,i)=>
         `<div class="dx"><div class="dxh"><span class="dxt">${i+1}. ${x.t}</span>${
-          x.p!=null?`<span class="dxn">우연일 확률 ${x.p<0.01?'1% 미만':Math.round(x.p*100)+'%'}</span>`:''
+          x.p!=null?`<span class="dxn">우연일 확률 ${fmtP(x.p)}</span>`:''
         }</div><div class="dxs">${x.d}${x.act?' '+x.act:''}</div></div>`).join('')
     : `<div class="dx"><div class="dxs">지금 전적에서 <b>통계적으로 뒷받침되는 조언은 없습니다.</b> 아래 관찰들은 방향이 있어 보이지만 우연으로도 흔히 나오는 크기입니다 — 판이 더 쌓여야 갈립니다.</div></div>`)
     +(tentative.length
     ? `<div class="logsec">아직 판단할 수 없는 관찰 <span class="dxn">(우연일 수 있음)</span></div>`
       +tentative.map(x=>
-        `<div class="dx tent"><div class="dxh"><span class="dxt">${x.obs||x.t}</span><span class="dxn">우연일 확률 ${Math.round(x.p*100)}%</span></div>`
+        `<div class="dx tent"><div class="dxh"><span class="dxt">${x.obs||x.t}</span><span class="dxn">우연일 확률 ${fmtP(x.p)}</span></div>`
         +`<div class="dxs">${x.d} <span style="color:var(--dimmer)">이 정도 차이는 실력 변화 없이도 자주 나옵니다. 지금 행동을 바꿀 근거로는 약합니다.${needTxt(x.need)}</span></div></div>`).join('')
     : '');
 
@@ -4247,7 +4318,7 @@ function renderAnalysis(){
     const realDrop=d.dropP<=SIG_P&&dir==='down';
     const realRise=d.dropP<=SIG_P&&dir==='up';
     const gapWord=dir==='up'?'상승폭은':dir==='down'?'낙폭은':'차이는';
-    const pTxt=v=>v<0.01?'1% 미만':Math.round(v*100)+'%';
+    const pTxt=fmtP;
     const dgRow=(x,bad)=>{
       const a1=Math.round(x.recent.r*100), b1=Math.round(x.base.r*100), dd=Math.round(x.delta);
       return `<div class="dgrow ${bad?'hit ':''}${x.kind}">
@@ -4299,7 +4370,7 @@ function renderAnalysis(){
       })():''}
       ${d.form&&d.form.verdict!=='unknown'?(()=>{
         const f=d.form, fmt=x=>x.mean!=null?x.mean.toFixed(2):'—';
-        const row=(k,x)=>`<div class="fr"><span>${k}</span><span><b>${fmt(x.base)}</b> → <b>${fmt(x.recent)}</b>${x.p!=null?` <span style="color:var(--dimmer)">우연 ${x.p<0.01?'1%미만':Math.round(x.p*100)+'%'}</span>`:''}</span></div>`;
+        const row=(k,x)=>`<div class="fr"><span>${k}</span><span><b>${fmt(x.base)}</b> → <b>${fmt(x.recent)}</b>${x.p!=null?` <span style="color:var(--dimmer)">우연 ${fmtP(x.p)}</span>`:''}</span></div>`;
         return `<div class="formbox ${f.verdict}">
           <div class="fh">${f.verdict==='held'?'성과 등급은 떨어지지 않았습니다':'성과 등급도 같이 떨어졌습니다'}</div>
           ${row('진 판의 성과'+(f.testedLost?'':' <span style="opacity:.6">(표본 부족)</span>'),f.lost)}
@@ -4310,7 +4381,7 @@ function renderAnalysis(){
               : f.testedLost
               ? `승률은 내려갔는데 <b>진 판의 성과는 그대로</b>입니다 — 지는 판에서 내 플레이가 무너진 건 아닙니다. 다만 이 구간엔 이긴 판이 ${f.won.recent.n}판뿐이라 <b>이긴 쪽은 비교하지 못했습니다.</b>`
               : `이 구간은 <b>한쪽 표본이 모자라 성과를 제대로 비교하지 못했습니다.</b> 판이 더 쌓여야 갈립니다.`)
-            : `<b>진 판·이긴 판 안에서도</b> 성과가 내려갔습니다. 이건 구성이 아니라 플레이 쪽 신호입니다 — 손에 익은 챔으로 좁히고 판수를 줄여 보세요.`}
+            : `<b>${f.lostDown&&f.wonDown?'진 판과 이긴 판 모두':f.lostDown?'진 판':'이긴 판'}</b>에서 성과 등급이 내려갔습니다(${f.lostDown?`진 판 ${f.lost.recent.n}판`:''}${f.lostDown&&f.wonDown?' · ':''}${f.wonDown?`이긴 판 ${f.won.recent.n}판`:''}). 승패 구성 탓은 아니라는 뜻이지만, <b>원인은 이 비교로 알 수 없습니다</b>.${(!f.lostDown&&f.testedLost)||(!f.wonDown&&f.testedWon)?` ${!f.lostDown&&f.testedLost?'진':'이긴'} 판의 성과는 그대로입니다.`:''}`}
             <span style="color:var(--dimmer)">결과가 같은 판끼리만 비교합니다. 전체 평균은 연패 중이면 자동으로 낮아져 아무것도 말해주지 않습니다.</span></div></div>`;
       })():''}
       ${d.changed.length
@@ -4335,9 +4406,9 @@ function renderAnalysis(){
     <div class="dxs">막대 하나가 10판입니다. 위아래로 흔들리는 게 정상이며, 한두 블록의 하락은 실력 변화가 아닙니다.${a.blocks[a.blocks.length-1].to<a.n?` 마지막 ${a.n-a.blocks[a.blocks.length-1].to}판은 블록이 안 차서 막대에 없습니다.`:''}</div></div>`:'';
 
   const inputCard=`<div class="dx">
-    <div class="dxh"><span class="dxt">앱 입력 성실도 → 승률</span><span class="dxn">상대 픽 입력 개수별</span></div>
+    <div class="dxh"><span class="dxt">상대 픽 입력 개수별 승률</span><span class="dxn">입력한 판 vs 안 한 판</span></div>
     ${a.input.map(x=>barRow(x.k,x.w,x.n)).join('')}
-    <div class="dxs">상대를 많이 넣을수록 상성·조합 계산이 정확해집니다. 8판 미만 구간은 흐리게 표시됩니다.</div></div>`;
+    <div class="dxs">상대를 넣은 만큼 상성·조합 계산이 켜집니다. 구간별 승률 차이는 입력의 효과라고 단정할 수 없습니다(입력할 여유가 있던 판이 다른 판일 수 있음). 8판 미만 구간은 흐리게 표시됩니다.</div></div>`;
 
   /* [v9] 엔진이 자기 성적표를 낸다. 추천 점수가 실제 승률과 같은 방향으로
      움직이지 않으면 그 사실을 숨기지 않고 그대로 보여준다. */
@@ -4346,7 +4417,7 @@ function renderAnalysis(){
     const A=a.adhere, r=x=>Math.round(x.w/x.n*100);
     const solid=A.p<=SIG_P;
     const deviBetter=A.devi.w/A.devi.n>A.top1.w/A.top1.n;
-    const pTx=A.p<0.01?'1% 미만':Math.round(A.p*100)+'%';
+    const pTx=fmtP(A.p);
     return `<div class="dx${solid&&deviBetter?' warnbox':''}">
       <div class="dxh"><span class="dxt">추천대로 골랐을 때</span>
         <span class="dxn">top3 기록된 ${A.top1.n+A.devi.n}판</span></div>
@@ -4359,15 +4430,17 @@ function renderAnalysis(){
           : `추천대로 고른 쪽이 더 좋았습니다 — 1순위 <b>${r(A.top1)}%</b> vs 이탈 <b>${r(A.devi)}%</b>, 우연일 확률 <b>${pTx}</b>.`)
         : `1순위 <b>${r(A.top1)}%</b>(${A.top1.n}판) vs 이탈 <b>${r(A.devi)}%</b>(${A.devi.n}판). 이 차이는 <b>우연일 확률 ${pTx}</b>로, 아직 어느 쪽이 낫다고 말할 수 없습니다.${needTxt(A.need)}`}
       ${solid&&deviBetter?`<br><span style="color:var(--dimmer)">다만 이걸 "앱을 무시하라"로 읽으면 안 됩니다. 이탈은 <b>이유가 있을 때만</b> 하는 행동이라 표본이 한쪽으로 기울어 있고(${A.devi.n}판)${
-          A.scoreTop1!=null&&A.scoreDevi!=null
+          A.scoreTop1!=null&&A.scoreDevi!=null&&A.scoreP!=null&&A.scoreP<=SIG_P
             ? (A.scoreDevi<A.scoreTop1
                 ? `, 실제로 이탈한 판의 픽은 <b>엔진 점수가 더 낮았습니다</b>(${A.scoreDevi.toFixed(1)} vs 1순위 ${A.scoreTop1.toFixed(1)}) — 더 좋은 픽을 고른 게 아닙니다`
                 : `, 이탈한 판의 픽은 엔진 점수도 <b>더 높았습니다</b>(${A.scoreDevi.toFixed(1)} vs 1순위 ${A.scoreTop1.toFixed(1)})`)
             : ''}.</span>`:''}
       ${A.famTop1!=null?`<div class="fr" style="margin-top:6px"><span>그 챔으로 해본 판수</span><span>1순위 <b>${A.famTop1.toFixed(1)}판</b> · 이탈 <b>${A.famDevi.toFixed(1)}판</b></span></div>`:''}
-      <span style="color:var(--dimmer);font-size:11px">${A.famDevi>A.famTop1
-        ? `추천을 벗어날 때 <b>더 손에 익은 챔</b>으로 갔습니다 — 기계보다 손이 이긴 쪽에 가깝습니다.${(a.insights||[]).some(x=>/처음 잡는 챔/.test(x.t||'')&&x.p!=null&&x.p<=SIG_P)?' 분석의 "처음 잡는 챔을 줄이세요"와 같은 방향입니다.':''}`
-        : `추천을 벗어날 때 손에 익은 정도는 비슷했습니다.`}</span>
+      ${A.famTop1!=null?`<span style="color:var(--dimmer);font-size:11px">${(A.famP!=null&&A.famP<=SIG_P)
+        ? (A.famDevi>A.famTop1
+          ? `추천을 벗어날 때 <b>더 많이 해본 챔</b>으로 갔습니다(우연일 확률 ${fmtP(A.famP)}). 그래서 이탈 판의 성적에는 숙련 차이가 섞여 있습니다 — 추천과 손 중 어느 쪽이 나았는지는 이 비교로 가를 수 없습니다.`
+          : `추천을 벗어날 때 <b>덜 해본 챔</b>으로 갔습니다(우연일 확률 ${fmtP(A.famP)}).`)
+        : `추천을 벗어날 때와 따를 때, 그 챔으로 해본 판수의 차이는 우연 범위입니다.`}</span>`:''}
       </div></div>`;
   })():'';
 
@@ -4376,12 +4449,17 @@ function renderAnalysis(){
     ${a.calib.bands.map(b=>barRow(b.label,b.w,b.n)).join('')}
     <div class="dxs">${(()=>{
       if(!a.calib.high)return '점수 구간별로 승률이 올라가야 정상입니다. 20판 이상 쌓이면 상·하위 비교도 표시됩니다.';
-      const hi=Math.round(a.calib.high.w/a.calib.high.n*100), lo=Math.round(a.calib.low.w/a.calib.low.n*100);
-      return `점수 상위 절반 <b>${hi}%</b> vs 하위 절반 <b>${lo}%</b>. `+(hi-lo>=5
-        ? '점수가 높을수록 실제로 이기고 있습니다 — 추천 순서를 믿어도 됩니다.'
-        : hi-lo<=-5
-        ? '방향이 뒤집혀 있습니다. 지금은 점수를 절대 기준이 아니라 <b>후보를 좁히는 용도</b>로만 쓰세요.'
-        : '아직 점수와 승패가 뚜렷한 관계를 보이지 않습니다. 승패는 팀 단위 노이즈가 커서 이 정도는 흔합니다.');})()}
+      /* [v24] 상·하위 차이를 검정 없이 ±5%p 로 갈랐다. 또 '점수가 높은 판이 더 이긴다'는
+         추천을 따른 덕인지, 애초에 유리한 드래프트(좋은 조합·상성)였던 덕인지 이 비교로 가를 수 없다 —
+         그래서 '추천 순서를 믿어도 됩니다'는 말하지 않는다. */
+      const H=a.calib.high, Lo=a.calib.low, hi=Math.round(H.w/H.n*100), lo=Math.round(Lo.w/Lo.n*100);
+      const p=propDiffP(H.w,H.n,Lo.w,Lo.n), sig=p!=null&&p<=SIG_P;
+      const pT=p==null?'':` <span class="dxn">우연일 확률 ${fmtP(p)}</span>`;
+      return `점수 상위 절반 <b>${hi}%</b>(${H.n}판) vs 하위 절반 <b>${lo}%</b>(${Lo.n}판).${pT} `+(!sig
+        ? '아직 점수와 승패의 관계를 우연과 구분할 수 없습니다. 승패는 팀 단위 노이즈가 커서 이 정도는 흔합니다.'
+        : hi>lo
+        ? '점수가 높은 판이 실제로 더 이기고 있습니다. 다만 점수가 높은 판은 애초에 드래프트가 유리했던 판이기도 해서, 추천을 따른 효과만 따로 잰 값은 아닙니다.'
+        : '방향이 뒤집혀 있습니다. 지금은 점수를 절대 기준이 아니라 <b>후보를 좁히는 용도</b>로만 쓰세요.');})()}
       <br><span style="color:var(--dimmer)">기록 당시 점수가 아니라 <b>지금 엔진으로 전 판을 다시 채점</b>한 값입니다.
       각 판은 그 판 직전까지의 전적만 보고 채점하므로 결과를 미리 알지 못합니다.</span></div></div>`:'';
 
@@ -4452,12 +4530,16 @@ function renderAnalysis(){
     ${barRow('처음 잡는 챔',a.exp.first.w,a.exp.first.n)}
     ${barRow('2~3판째',a.exp.early.w,a.exp.early.n)}
     ${barRow('4판째 이상',a.exp.known.w,a.exp.known.n)}
-    <div class="dxs">처음 잡는 챔의 손해가 크면 추천에서 <b>첫 픽</b> 배지가 붙은 챔을 피하는 게 좋습니다.</div></div>`;
+    <div class="dxs">${firstPickFact()
+      ? `처음 잡는 판의 손해가 내 전적에서 확인됐습니다. 추천은 <b>첫 픽</b> 챔에 ${FIRST_PICK_PENALTY}점 감점을 붙입니다.`
+      : '처음 잡는 판의 손해는 아직 우연과 구분되지 않습니다 — 추천의 첫 픽 감점은 꺼져 있습니다.'}</div></div>`;
 
   const laneCard=`<div class="dx">
     <div class="dxh"><span class="dxt">라인별 승률과 집중도</span><span class="dxn">사용 챔 종류</span></div>
     ${a.lanes.map(l=>barRow(LANEKR[l.k],l.w,l.n,{note:`· ${l.ch}종`})).join('')}
-    <div class="dxs">한 라인에 챔을 적게 쓸수록 숙련이 빨리 쌓입니다.</div></div>`;
+    <div class="dxs">${a.expGain&&a.expGain.up
+      ? '내 전적에서 같은 챔 4판째 이상이 2~3판째보다 확실히 이깁니다 — 라인마다 쓰는 챔이 적을수록 그 구간에 빨리 닿습니다.'
+      : `챔 종류 수는 표시만 합니다. 같은 챔을 4판 넘게 한다고 2~3판째보다 더 이긴다는 것은 내 전적에서 아직 확인되지 않았습니다${a.expGain?` (우연일 확률 ${fmtP(a.expGain.p)})`:''}.`}</div></div>`;
 
   /* 전 포지션 숙련이 목표일 때 가장 중요한 화면 —
      라인마다 '늘고 있는가'와 '무엇을 남기고 무엇을 버릴가'를 한 번에 본다. */
@@ -4469,9 +4551,13 @@ function renderAnalysis(){
       ${rows.map(l=>{
         const e=l.early.n?Math.round(l.early.w/l.early.n*100):null;
         const t=l.late.n?Math.round(l.late.w/l.late.n*100):null;
-        const arrow=(e!=null&&t!=null)?(t-e>=10?'<b style="color:#8be0b0">↑</b>':t-e<=-10?'<b style="color:#f0a0a0">↓</b>':'<span style="color:var(--dimmer)">→</span>'):'';
-        const keep=l.keep.map(c=>`${champName(c.id)} ${Math.round(c.w/c.n*100)}%`).join(', ');
-        const drop=l.drop.map(c=>`${champName(c.id)} ${Math.round(c.w/c.n*100)}%`).join(', ');
+        /* [v24] 화살표는 전반·후반 차이가 우연 범위를 벗어날 때만(라인 수만큼 보정). 아니면 →. */
+        const gp=(e!=null&&t!=null)?selP(propDiffP(l.late.w,l.late.n,l.early.w,l.early.n),rows.length):null;
+        const arrow=(e!=null&&t!=null)?((gp!=null&&gp<=SIG_P&&t>e)?'<b style="color:#8be0b0">↑</b>':(gp!=null&&gp<=SIG_P&&t<e)?'<b style="color:#f0a0a0">↓</b>':'<span style="color:var(--dimmer)">→</span>'):'';
+        const rec=c=>`${champName(c.id)} ${c.w}승 ${c.n-c.w}패`;
+        const keep=l.keep.map(rec).join(', ');
+        const drop=l.drop.map(rec).join(', ');
+        const plain=(l.plain||[]).slice(0,4).map(rec).join(', ');
         return `<div style="padding:7px 0;border-bottom:1px solid #131a24">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
             <span style="font-family:'Rajdhani';font-weight:700;font-size:13px">${LANEKR[l.k]}
@@ -4479,21 +4565,22 @@ function renderAnalysis(){
             <span class="mono" style="font-size:12px;color:var(--dim)">${e!=null?e+'%':'—'} ${arrow} ${t!=null?t+'%':'—'}</span>
           </div>
           <div style="font-size:11px;color:var(--dim);margin-top:3px;line-height:1.5">
-            ${keep?`<span style="color:#8be0b0">유지 ${keep}</span>`:''}
+            ${keep?`<span style="color:#8be0b0">확실히 잘 됨 ${keep}</span>`:''}
             ${keep&&drop?' · ':''}
-            ${drop?`<span style="color:#f0a0a0">정리 ${drop}</span>`:''}
-            ${!keep&&!drop?'<span style="color:var(--dimmer)">3판 이상 쌓인 픽이 아직 없습니다</span>':''}
+            ${drop?`<span style="color:#f0a0a0">확실히 안 됨 ${drop}</span>`:''}
+            ${plain?`${keep||drop?' · ':''}<span>${plain}${(l.plain.length>4)?` 외 ${l.plain.length-4}종`:''}</span>`:''}
+            ${!keep&&!drop&&!plain?'<span style="color:var(--dimmer)">3판 이상 쌓인 픽이 아직 없습니다</span>':''}
             ${l.once?` <span style="color:var(--dimmer)">· 1판만 한 챔 ${l.once}종</span>`:''}
           </div></div>`;}).join('')}
       <div class="dxs">${a.goal==='allround'
-        ? '목표가 <b>전 포지션 숙련</b>이므로 라인을 버리라고 하지 않습니다. 대신 라인마다 <b>주력 2~3개</b>로 좁히는 게 가장 빠른 길입니다.'
+        ? '목표가 <b>전 포지션 숙련</b>이므로 라인을 버리라고 하지 않습니다. <b>확실히</b> 꼬리표는 그 라인의 나머지 판과 비교해 우연 범위를 벗어난 챔에만 붙습니다. 화살표도 전반·후반 차이가 우연 범위를 벗어날 때만 위아래를 가리킵니다.'
         : '목표가 <b>승률 우선</b>입니다. 잘 되는 라인에 시간을 몰아주세요. (설정에서 목표를 바꿀 수 있습니다)'}</div></div>`;
   })();
 
   const dailyCard=`<div class="dx">
     <div class="dxh"><span class="dxt">한 세션에서 몇 판째인가</span><span class="dxn">3시간 이상 쉬면 새 세션</span></div>
     ${Object.entries(a.daily).map(([k,v])=>barRow(k,v.w,v.n)).join('')}
-    <div class="dxs">자정을 넘겨 이어서 한 판도 같은 세션으로 셉니다. 뒤 구간이 확연히 낮으면 그 판수에서 멈추는 게 이득입니다.</div></div>`;
+    <div class="dxs">자정을 넘겨 이어서 한 판도 같은 세션으로 셉니다. 뒤 구간이 확연히 낮다면 그 판수에서 멈추는 것을 고려해 볼 만합니다(원인이 피로인지는 이 표로 알 수 없습니다).</div></div>`;
 
   const tiCard=(()=>{
     const t=a.teamIssue;
@@ -4504,8 +4591,10 @@ function renderAnalysis(){
     const rate=t.n/(t.n+t.rest);
     return `<div class="dx">
       <div class="dxh"><span class="dxt">통제 불가 판</span><span class="dxn">${t.n} / ${t.capable}판${t.capable<t.all?` (표시 가능했던 판만)`:''}</span></div>
-      ${barRow('팀 문제 표시',t.w,t.n)}
-      ${barRow('그 외',t.restW,t.rest)}
+      ${(()=>{/* [v24] 표시한 판은 정의상 대부분 패배라 그 승률 막대는 동어반복이었다. 패배 중 몇 판을 표시했는지를 센다. */
+        const L=(t.n-t.w)+(t.rest-t.restW), fl=t.n-t.w;
+        return `<div class="fr"><span>패배 중 팀 문제로 표시</span><span><b>${fl}</b> / ${L}판${L?` (${Math.round(fl/L*100)}%)`:''}</span></div>`
+          +(t.w?`<div class="fr"><span>이긴 판에 표시</span><span><b>${t.w}</b>판 — 평가에는 그대로 승리로 반영</span></div>`:'');})()}
       <div class="dxs">${rate>=0.4
         ? `전체의 <b>${Math.round(rate*100)}%</b>를 팀 문제로 표시했습니다. 비율이 높으면 판단이 한쪽으로 기운 것일 수 있으니, 정말 손쓸 수 없던 판만 남기는 게 학습에 정확합니다.`
         : `표시한 패배는 챔피언 평가에서 승패 대신 <b>중립(0.5)</b>으로 계산됩니다(판수에는 들어갑니다). 승리는 어떻게 얻었든 그대로 반영합니다.`}</div></div>`;
@@ -4525,22 +4614,22 @@ function renderAnalysis(){
         : '아군을 3명 이상 넣은 판만 추리면 표본이 너무 작아 비교가 되지 않습니다. ';
       return `아군에 엔첸터·탱커가 없으면 봇 라인 변수가 커진다는 해석이 가능합니다. 다만 <b>'서폿류 없음'은 대체로 아군을 덜 입력한 판</b>이라 두 원인이 섞여 있습니다 — `
         +deepTxt
-        +(weak?`전체 차이도 우연일 확률이 <b>${Math.round(a.duo.p*100)}%</b>라 아직 단정할 수 없습니다.${needTxt(a.duo.need)}`
-              :`전체 차이는 우연일 확률 ${Math.round(a.duo.p*100)}%로 뚜렷한 편입니다.`);
+        +(weak?`전체 차이도 우연일 확률이 <b>${fmtP(a.duo.p)}</b>라 아직 단정할 수 없습니다.${needTxt(a.duo.need)}`
+              :`전체 차이는 우연일 확률 ${fmtP(a.duo.p)}로 뚜렷한 편입니다.`);
     })()}</div></div>`:'';
 
   const perfCard=a.perf.n?`<div class="dx">
     <div class="dxh"><span class="dxt">내 개인 성과</span><span class="dxn">${a.perf.n}판 기록됨</span></div>
     <div class="dxs">평균 성과 <b>${Math.round(a.perf.avg*100)}/100</b> <span style="color:var(--dimmer)">(등급만, 승패 제외)</span>
       · 졌지만 내가 최우수 <b>${a.perf.carried}판</b>${a.perf.threw?` · 이겼지만 부진 <b>${a.perf.threw}판</b>`:''}<br>
-      성과는 팀운과 분리된 신호라 승패보다 적은 표본으로도 픽 적합도를 판단합니다.</div></div>`
+      성과 등급은 승패와 함께 움직이므로(이긴 판이 등급도 높다) 팀운과 완전히 분리된 신호는 아닙니다.</div></div>`
     :`<div class="dx"><div class="dxh"><span class="dxt">내 개인 성과</span><span class="dxn">미기록</span></div>
       <div class="dxs">결과를 기록할 때 <b>MVP·SVP</b>를 같이 눌러두면, 트롤 만나서 진 판이 챔피언 평가를 깎지 않습니다.</div></div>`;
 
   const champCard=a.champs.length?`<div class="dx">
     <div class="dxh"><span class="dxt">주요 챔피언</span><span class="dxn">3판 이상</span></div>
     ${a.champs.slice(0,10).map(c=>barRow(champName(c.id),c.w,c.n)).join('')}
-    ${a.oneOff.length?`<div class="dxs">그 외 <b>${a.oneOff.length}종</b>을 한 판씩만 사용했습니다 (합계 ${Math.round(a.oneOff.filter(c=>c.w).length/a.oneOff.length*100)}%).</div>`:''}
+    ${a.oneOff.length?`<div class="dxs">그 외 <b>${a.oneOff.length}종</b>을 한 판씩만 사용했습니다.</div>`:''}
     </div>`:'';
 
   body.innerHTML=verdict+diagCard+insights+adhereCard+spark+growCard+calibCard+axisCard+oppCard+inputCard+expCard+laneCard+duoCard+tiCard+dailyCard+perfCard+champCard;

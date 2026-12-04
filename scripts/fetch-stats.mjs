@@ -22,6 +22,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {patchBaseline} from './trend-baseline.mjs';
 import {buildByPatch} from './patch-history.mjs';
+import {SAFE_PATCH,COMPARABLE_PATCH} from './patch-label.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const SOURCE_URL='https://www.wildriftfire.com/stats';
@@ -94,7 +95,8 @@ function normaliseBracket(rows,known,unknown,slugs){
     }
     // 가이드 URL slug는 업스트림이 알려주는 값을 그대로 쓴다.
     // 이름에서 유추하면 틀린다(예: Nunu & Willump → nunu-amp-willump).
-    if(slugs&&r.slug&&/^[a-z0-9-]{2,40}$/.test(r.slug))slugs[name]=r.slug;
+    // [v24] 앱 DB 에 있는 챔만 — 가이드 수집기가 이 목록을 돌며, 모르는 챔의 가이드는 앱이 어차피 버린다.
+    if(slugs&&known.has(name)&&r.slug&&/^[a-z0-9-]{2,40}$/.test(r.slug))slugs[name]=r.slug;
     const entry={win:r.win,pick:r.pick,ban:r.ban};
     if(r.tier)entry.tier=r.tier;          // WildRiftFire tier-list grade
     if(r.main)entry.main=1;               // upstream flag: this is the champion's primary role
@@ -163,6 +165,9 @@ if(rebuild){
   brackets=a.brackets;
   const latestPath=path.join(DATA_DIR,'latest.json');
   slugs=fs.existsSync(latestPath)?(JSON.parse(fs.readFileSync(latestPath,'utf8')).slugs||{}):{};
+  for(const k of Object.keys(slugs))if(!known.has(k))delete slugs[k];
+  // [v24] 아카이브는 모르는 챔의 행도 담고 있다 — 다시 만들 때도 같은 경고를 낸다.
+  for(const b of Object.values(brackets||{}))for(const name of Object.keys(b.stats||{}))if(!known.has(name))unknown.add(`champion:${name}`);
 }else{
   const html=await loadPage();
   payload=extractPayload(html);
@@ -180,7 +185,8 @@ const updated=payload.updated;
 if(!/^\d{4}-\d{2}-\d{2}$/.test(updated||''))throw new Error(`unexpected updated date: ${updated}`);
 // The upstream page is a third party and this script commits unattended, so refuse
 // anything that would end up as markup or a script fragment in the app.
-if(!/^[0-9A-Za-z.]{1,12}$/.test(payload.patch))throw new Error(`unsafe patch label: ${payload.patch}`);
+if(!SAFE_PATCH.test(payload.patch||''))throw new Error(`unsafe patch label: ${payload.patch}`);
+if(!COMPARABLE_PATCH.test(payload.patch))unknown.add(`patch-label:${payload.patch} (앱이 패치 순서를 비교할 수 없는 형태)`);
 for(const [key,b] of Object.entries(brackets)){
   if(!/^[a-z]{3,16}$/.test(key))throw new Error(`unsafe bracket key: ${key}`);
   if(!/^[A-Za-z0-9+ .\-]{1,24}$/.test(b.label||''))throw new Error(`unsafe bracket label: ${b.label}`);
@@ -229,6 +235,8 @@ const latest={
   }])),
   // Trend baseline travels with the data so the app can compute deltas for whichever
   // bracket it is showing, without shipping a second request.
+  // [v24] 매핑하지 못한 항목을 데이터에도 남긴다 — 경고는 실행 로그에만 있어 지나가면 사라졌다.
+  unknown:[...unknown].sort(),
   prev:base?{patch:base.patch,updated:base.updated,from:base.from,days:base.days,brackets:base.brackets}:null
 };
 

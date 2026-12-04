@@ -90,7 +90,12 @@ function parseGuide(h){
     if(!m)return [];
     const slugs=[...m[1].matchAll(/href="\/guide\/([a-z0-9-]+)"/g)].map(x=>x[1]);
     const lanes=[...m[1].matchAll(/lanes\/white-([a-z]+)\.png/g)].map(x=>x[1]);
-    return slugs.map((s,i)=>({slug:s,lane:lanes[i]||null}));
+    /* [v24] 링크와 라인 아이콘을 순번으로 짝짓는다. 한 카드에서 아이콘이 빠지면 그 뒤 태그가 전부
+       한 칸씩 밀려 다른 챔에 붙었다. 개수가 다르면 짝을 믿을 수 없으므로 태그를 비운다
+       (앱은 태그 없는 관계를 약한 가중치로만 쓴다). */
+    const paired=lanes.length===slugs.length;
+    if(!paired&&slugs.length)console.warn(`  라인 태그 ${lanes.length}개 ≠ 링크 ${slugs.length}개 (${cls}) — 태그 없이 저장`);
+    return slugs.map((s,i)=>({slug:s,lane:paired?lanes[i]:null}));
   };
   const cb=pick('counters'), sy=pick('synergies');
   if(cb.length)out.counteredBy=cb;
