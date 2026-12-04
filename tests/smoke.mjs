@@ -780,7 +780,7 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   assert.ok(/_fpfVal=\(gap>0&&p<=SIG_P\)\?\{first:F,early:Ea,gap,p\}:null;/.test(html),
     'v15: the fact must be gated on significance and direction');
   // 함수 본문에 `_replayCache={}` 가 있어 [^}]* 로는 못 잡는다 — 한 줄 함수라 줄 단위로 본다.
-  assert.ok(/function invalidateSelfCheck\(\)\{[^\n]*_fpfKey=null;\}/.test(html),'v15: the cache must clear with engine data');
+  assert.ok(/function invalidateSelfCheck\(\)\{[^\n]*_fpfKey=null;[^\n]*\}/.test(html)&&/function invalidateSelfCheck\(\)\{[^\n]*_laneFactsKey=null;[^\n]*\}/.test(html),'v15/v24: the first-pick and lane-fact caches must clear with engine data');
 }
 
 /* [v14] 카드가 '부진'만 말할 수 있었다. v13이 창을 훑어 가장 강한 구간을 고르는데,
@@ -1326,6 +1326,14 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
       assert.ok(B.myRegulars().some(c=>c.en==='Malphite'),'v21: 10 games at comfort 50+ is a regular');
       B.state.lane='top';B.state.ally=[];B.state.enemy=[];B.state.bans=[];
       assert.ok(!B.banSuggestions().some(x=>x.c&&x.c.en==='Malphite'),'v21: the app must not tell the user to ban a champion they play regularly');
+      /* [v24] 위 검사는 말파이트가 원래 밴 상위 3위 밖이라 제외 로직을 빼도 통과했다(돌연변이 생존).
+         지금 통계에서 실제 밴 1위인 챔(X)을 골라, 자주 쓰게 되면 목록에서 빠지는지 본다. */
+      const X=B.banSuggestions()[0].c;
+      assert.ok(!B.myRegulars().some(c=>c.id===X.id),'fixture: the current #1 ban is not yet a regular');
+      for(let i=0;i<10;i++)B.live.matches.push(B.migrateMatch({lane:'top',pick:X.id,won:i%3!==0,ally:[],enemy:[],t:NOW-(90-i)*1e6}));
+      B.computeFam();
+      assert.ok(B.myRegulars().some(c=>c.id===X.id),'fixture: 10 games at 6-4 makes it a regular');
+      assert.ok(!B.banSuggestions().some(x=>x.c&&x.c.id===X.id),'v24: the #1 ban disappears once the user plays it regularly ('+X.en+')');
     }
     // 챔폭을 바꾸면 자기 채점 키가 바뀌어야 한다(캐시가 옛 챔폭으로 남는 사고)
     const k1=B.selfCheckKey(); B.live.pool[G.id]={comfort:70}; const k2=B.selfCheckKey();
@@ -1462,7 +1470,10 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   assert.ok(sw.includes("'./data/patch-notes.json'"),'v21: patch notes must be precached for offline');
   // 순서 비교
   assert.ok(E.cmpPatch('7.3d','7.3c')>0&&E.cmpPatch('7.4','7.3d')>0&&E.cmpPatch('8.0','7.9z')>0&&E.cmpPatch('7.3','7.3')===0&&E.cmpPatch('7.3','7.3a')<0,'v21: patch ordering');
-  assert.equal(E.cmpPatch('x','7.3'),0,'v21: unparseable labels compare as equal, never as newer');
+  assert.equal(E.cmpPatch('x','7.3'),null,'v24: unparseable labels cannot be compared (not "equal")');
+  assert.equal(E.cmpPatch('7.3.1','7.3g'),null); assert.equal(E.cmpPatch('7.3G','7.3g'),null);
+  // 비교할 수 없는 라벨의 노트는 정제기에서 버리고, 설령 들어와도 '현재 패치'로 적용되지 않는다
+  for(const bad of ['7.3.1','7.3G','7.3g2','x'])assert.equal(E.sanitizePatchNotes({patch:bad,champions:[{en:'Ahri',dir:'buff'}]}),null,'v24: rejects '+bad);
   // 정제기: 모르는 챔·잘못된 방향·마크업
   const p=E.sanitizePatchNotes({patch:'9.9a',released:'2026-11-01',source:'javascript:alert(1)',
     champions:[{en:'Ahri',dir:'buff',note:'<b>x</b> '+'y'.repeat(300)},{en:'Nobody',dir:'nerf'},{en:'Lux',dir:'sideways'},{en:'Ahri',dir:'nerf'},{en:'constructor',dir:'buff'}],
@@ -1558,9 +1569,28 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   assert.ok(/상성만 봐도 A가 가장 유리 \(상성 70\)/.test(t));
   st.enemy=[]; st.laneMark=null;
   // 화면 연결: 요약 줄과 카드 배지
-  assert.ok(/const tie=tieGroup\(cands\);/.test(html)&&/사실상 동률/.test(html)&&/아직 픽 정보 없음 — <b>숙련·메타만으로<\/b> 정렬했습니다/.test(html),'v21.1: summary shows ties and the empty-draft note');
+  assert.ok(/const tie=tieGroup\(cands,primary\);/.test(html)&&/사실상 동률/.test(html)&&/아직 픽 정보 없음 — <b>숙련·메타만으로<\/b> 정렬했습니다/.test(html),'v21.1: summary shows ties and the empty-draft note');
   assert.ok(/const cl=counterLine\(cands,primary\);/.test(html),'v21.1: summary shows the counter-only line');
-  assert.ok(/else if\(tieIds\.has\(c\.id\)\)badge\+=`<span class="bd-type tie"/.test(html),'v21.1: tied cards carry a badge');
+  assert.ok(/else if\(tieIds\.has\(c\.id\)\)\{const d=Math\.round\(\(s\.total-tieRef\.s\.total\)\*10\)\/10/.test(html)&&/const tieRef=cands\[0\], tieIds=new Set\(tieGroup\(cands,tieRef\)/.test(html),'v24: tied cards are measured against the displayed #1');
+  { /* [v24] 기준은 화면의 1순위. 손에 익은 픽 우선으로 B(58.5)가 1순위가 되면 A(60)는 '+1.5', 동률 줄에 B 가 빠지지 않는다 */
+    const tg=E.tieGroup([fake('B',58.5),fake('A',60),fake('C',57.0)],fake('B',58.5));
+    assert.deepEqual(Array.from(tg,x=>x.c.kr),['B','A','C'],'v24: the reference (displayed #1) leads the tie group');
+    // 경계: 화면에 찍는 소수 한 자리로 판정 — 1.96 은 '2.0'으로 찍히므로 동률권이 아니고, 1.94 는 동률권
+    assert.equal(E.tieGroup([fake('A',60),fake('B',58.04)]).length,1,'v24: 1.96 rounds to 2.0 → not tied');
+    assert.equal(E.tieGroup([fake('A',60),fake('B',58.06)]).length,2,'v24: 1.94 rounds to 1.9 → tied');
+  }
+  { // [v24] 전원 같은 상성 값이면 '가장 유리'라고 말하지 않는다
+    st.enemy=[E.byEn['Darius'].id];
+    assert.equal(E.counterLine([fake('A',60,50),fake('B',59,50)],fake('A',60,50)),'','v24: all-tied counter values make no claim');
+    st.enemy=[];
+  }
+  { // [v24] 추정 항목이 서로 상쇄돼 합이 0이어도 '자료 없음'이 아니라 '추정'이다 (제리 vs 애쉬)
+    st.lane='adc'; st.enemy=[E.byEn['Ashe'].id]; st.laneMark=E.byEn['Ashe'].id;
+    const z=E.score(E.byEn['Zeri']);
+    assert.equal(z.lanerEvidence,'estimate','v24: net-zero estimates are still estimates');
+    assert.ok(!z.cNotes.some(n=>/자료 없음/.test(n))&&z.cNotes.every(n=>!/^상대 애쉬\(지정\): /.test(n)),'v24: no "no data" note next to estimate notes, and every lane note carries the estimate tag');
+    st.lane='top'; st.enemy=[]; st.laneMark=null;
+  }
   // 점수 경로에는 동률·상성 줄이 들어가지 않는다
   const scoreSrc=html.slice(html.indexOf('function score('),html.indexOf('/* [v21.1] 1순위(점수 최고)'));
   assert.ok(/return \{total,base/.test(scoreSrc)&&!/tieGroup|counterLine|TIE_BAND/.test(scoreSrc),'v21.1: display-only helpers stay out of score()');
@@ -1590,7 +1620,7 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   // [v23] 대안 줄: 1순위가 이 라인 첫 판일 때만(근거가 남은 경우), 이 라인 5판 이상·승률 절반 이상인 최고 점수 후보
   const row=(c)=>({c,s:E.score(c)});
   let t=E.familiarAlt([row(W),row(Mal)],row(W)).replace(/<[^>]+>/g,'');
-  assert.ok(/워윅는 탑에서 처음입니다/.test(t)&&/이 라인 기록이 많은 챔 말파이트\(탑 6판 4승\)/.test(t)&&/상성 자료 있음/.test(t)&&!/%/.test(t),'v23: alternative is surfaced, with no win-rate claim the data cannot back: '+t);
+  assert.ok(/워윅은 탑에서 처음입니다/.test(t)&&/이 라인 기록이 많은 챔 말파이트\(탑 6판 4승\)/.test(t)&&/상성 자료 있음/.test(t)&&!/%/.test(t),'v23: alternative is surfaced, with no win-rate claim the data cannot back: '+t);
   assert.equal(E.familiarAlt([row(Mal),row(W)],row(Mal)),'','v21.2: a lane main needs no alternative');
   assert.ok(/이 화면에 이 라인 기록이 많은 챔은 없습니다/.test(E.familiarAlt([row(W)],row(W))));
   { // 이 라인을 한 판이라도 해봤으면 줄을 띄우지 않는다 — 픽 시점 5판 미만이 더 진다는 근거가 없다
@@ -1603,7 +1633,9 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
     const t2=E.familiarAlt([row(W),row(K),row(Mal)],row(W)).replace(/<[^>]+>/g,'');
     assert.ok(/기록이 많은 챔 말파이트/.test(t2),'v21.2: a 3-of-7 champion is skipped as the alternative: '+t2);
   }
-  const p0=E.counterLine([row(W),row(Mal)],row(W)).replace(/<[^>]+>/g,'');
+  // 상성 값이 다른 후보를 하나 더 둔다 — 전원 같은 값이면 v24 부터 줄 자체가 없다
+  const other=E.DB.map(c=>row(c)).find(r=>r.s.counterAxis!==row(W).s.counterAxis&&E.statOf(r.c,'top'));
+  const p0=E.counterLine([row(W),row(Mal),other],row(W)).replace(/<[^>]+>/g,'');
   assert.ok(/1순위의 상대 야스오 상성은 자료 없이 추정한 값/.test(p0),'v21.2: counter line flags an estimated matchup: '+p0);
   assert.ok(/const fa=familiarAlt\(cands,primary\);/.test(html)&&/\$\{LANEKR\[state\.lane\]\} 첫 판<\/span>/.test(html)&&!/LANE_FIRST_PENALTY/.test(html),'v23: summary line and a penalty-free lane-first badge are wired');
   M.length=0; E.computeFam(); E.invalidateSelfCheck(); st.enemy=[]; st.laneMark=null;
@@ -1634,7 +1666,16 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   for(let i=0;i<10;i++){const id=E.DB[60+i].id; mk('sup',id,false); mk('sup',id,true); mk('sup',id,true);}
   E.invalidateSelfCheck(); f=E.laneFacts();
   assert.deepEqual([f.first.w,f.first.n,f.early.w,f.early.n],[11,42,24,24]);
-  assert.equal(f.firstSig,true); assert.ok(/그 라인 첫 판 26%\(42판\) vs 2~3판째 100%\(24판\)/.test(E.laneFirstSentence()),'v23: counted numbers: '+E.laneFirstSentence());
+  assert.equal(f.firstSig,true); assert.equal(f.champNewSig,true);
+  assert.ok(/처음 잡는 챔 26%\(42판\) vs 그 라인 2~3판째 100%\(24판\)/.test(E.laneFirstSentence('champ')),'v24: champ-new sentence quotes its own group: '+E.laneFirstSentence('champ'));
+  /* [v24] '라인 첫 판' 배지용(해본 챔·새 라인)은 자기 묶음이 비어 있으므로 말하지 않는다 — v23 은 여기에
+     위의 26%(전부 챔 자체가 처음인 판)를 그대로 붙였다 */
+  assert.deepEqual([f.laneNew.w,f.laneNew.n],[0,0]); assert.equal(E.laneFirstSentence('lane'),'','v24: no lane-new claim from champ-new games');
+  // 해본 챔을 새 라인에서 처음 잡아 지는 판 10개 → 그 묶음만으로 유의해지면 그때 말한다
+  for(let i=0;i<10;i++)mk('adc',E.DB[60+i].id,false);
+  E.invalidateSelfCheck(); f=E.laneFacts();
+  assert.deepEqual([f.laneNew.w,f.laneNew.n],[0,10]); assert.equal(f.laneNewSig,true);
+  assert.ok(/해본 챔을 새 라인에서 처음 잡은 판 0%\(10판\)/.test(E.laneFirstSentence('lane')),'v24: lane-new sentence quotes lane-new games only');
   assert.equal(f.mainSig,false,'v23: still nothing to say about 5+ games');
   assert.ok(!/그 미만 42%|첫 판 42% vs|5판 이상 챔 5\d%/.test(html.replace(/\/\*[\s\S]*?\*\//g,'')),'v22: no hard-coded win rates in UI strings');
   M.length=0; E.invalidateSelfCheck();
@@ -1675,6 +1716,7 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   assert.equal(x.delta.win,-4,'v23: base skips the one-day patch in between'); assert.ok(/노이즈 밖 — 하락/.test(x.verdict));
   assert.ok(/1\.9 아카이브가 없음/.test(trendReport(A,['A'],{patch:'1.9'}).error));
   assert.ok(/기준 패치 0\.9 아카이브가 없음/.test(trendReport(A,['A'],{patch:'1.2',base:'0.9'}).error));
+  assert.ok(/기준 패치 1\.3 가 대상 패치 1\.2 보다 새것/.test(trendReport(A,['A'],{patch:'1.2',base:'1.3'}).error),'v24: a newer base is reported as such');
 }
 
 
