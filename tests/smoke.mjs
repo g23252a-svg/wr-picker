@@ -211,14 +211,13 @@ assert.ok(resolvable/total>=0.9,`counter slugs mostly unresolvable: ${resolvable
 // 수동 comfort가 실측을 덮어쓰는 옛 구조로 되돌아가면 안 된다.
 assert.ok(!/const comfort = manualC \|\| autoC/.test(html),'manual comfort must not override measured');
 assert.ok(/effectiveComfort\(cand\.id,state\.lane\)/.test(html),'score() must use lane-aware effectiveComfort');
-/* 탐색은 여전히 막지 않는다. 다만 v9.1부터 감점이 고정 0이 아니라
-   '지금 새 챔을 몇 개나 동시에 벌이고 있는가'로 정해진다 — 아무것도 안 벌였으면 0.
-   실측(처음 잡는 챔 42% vs 2~3판째 66%)을 값매김하되 상한을 낮게 둬서
-   좋은 신규 픽이 여전히 올라오게 한다. */
-assert.ok(/const FIRST_PICK_MAX_PENALTY=[1-9]/.test(html),'first-pick penalty cap missing');
-assert.ok(/FIRST_PICK_MAX_PENALTY,Math\.max\(0,explorationLoad-1\)\*3/.test(html),
-  'first-pick penalty must scale with open explorations, not be a flat charge');
-assert.ok(html.includes('function computeExplorationLoad('),'exploration pacing missing');
+/* [v24] 첫 픽 감점은 고정값이고, 내 첫 픽 손해가 유의할 때만 켠다. 탐색 부하(동시에 벌인 새 챔 수)로
+   키우던 v9.1~v23 식은 398판에서 첫 픽 승률을 가르지 못해(42% vs 38%, p=0.76) 뺐다. */
+assert.ok(/const FIRST_PICK_PENALTY=6;/.test(html),'v24: flat first-pick penalty (the old cap, not re-tuned)');
+assert.ok(!/explorationLoad|FIRST_PICK_MAX_PENALTY/.test(html),'v24: the unmeasured exploration-load scaling must be gone');
+assert.ok(/const familiarity = \(firstPick&&firstPickGateOn\(\)\) \? -FIRST_PICK_PENALTY/.test(html),
+  'v24: the penalty must be gated on the measured first-pick fact');
+assert.ok(!/한 번에 하나씩/.test(html),'v24: "one new champion at a time" was never measured');
 assert.ok(html.includes('bd-first'),'first-pick badge should remain informational');
 // 자동 백업 실패 원인을 구분해야 사용자가 빠져나올 수 있다.
 assert.ok(html.includes('autoBackupError'),'auto-backup error cause missing');
@@ -756,8 +755,8 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   const cut=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i);assert.ok(i>=0&&j>i,`v15: cannot extract ${a}`);return html.slice(i,j);};
   const src=cut('let _fpfKey=null,_fpfVal=null;','/* 과거 전 판을 지금 엔진으로');
   const stats=cut('function normCdf(z){','function barRow(');
-  const mk=(matches)=>new Function('matches','_engineDataVersion','MIN_BUCKET','clamp',
-    stats+'\n'+src+'\nreturn firstPickFact;')(matches,0,8,(v,a,b)=>Math.min(b,Math.max(a,v)));
+  const mk=(matches)=>new Function('matches','_engineDataVersion','MIN_BUCKET','clamp','byId',
+    stats+'\n'+src+'\nreturn firstPickFact;')(matches,0,8,(v,a,b)=>Math.min(b,Math.max(a,v)),new Proxy({},{get:()=>({})}));
   // 첫 픽 20판 중 6승, 2~3판째 30판 중 21승 → 유의 → 사실이 나와야 한다
   const M=[]; let t=1;
   for(let i=0;i<20;i++)M.push({t:t++,pick:1000+i,won:i<6});
@@ -777,7 +776,7 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   assert.ok(/const fpf=firstPickFact\(\);/.test(html),'v15: the badge must consult the measured fact');
   assert.ok(/내 첫 픽 승률 \$\{Math\.round\(fpf\.first\.w\/fpf\.first\.n\*100\)\}%/.test(html),
     "v15: the badge must show the user's own first-pick win rate");
-  assert.ok(/_fpfVal=\(gap>0&&p<=SIG_P\)\?\{first:F,early:Ea,gap,p\}:null;/.test(html),
+  assert.ok(/return \(gap>0&&p<=SIG_P\)\?\{first:F,early:Ea,gap,p\}:null;/.test(html),
     'v15: the fact must be gated on significance and direction');
   // 함수 본문에 `_replayCache={}` 가 있어 [^}]* 로는 못 잡는다 — 한 줄 함수라 줄 단위로 본다.
   assert.ok(/function invalidateSelfCheck\(\)\{[^\n]*_fpfKey=null;[^\n]*\}/.test(html)&&/function invalidateSelfCheck\(\)\{[^\n]*_laneFactsKey=null;[^\n]*\}/.test(html),'v15/v24: the first-pick and lane-fact caches must clear with engine data');
@@ -1417,13 +1416,29 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
     'v20: clearing all games must not overwrite the backup file with an empty list');
   assert.ok(/if\(matches\.length\)\{try\{await window\.storage\.set\('wr_seeded','1'\);\}catch\(e\)\{\} return false;\}/.test(html),
     'v20: a device with records is marked seeded so a cleared history is not resurrected');
-  // 탐색 부하: 못 읽은 픽은 새 챔이 아니다
+  // [v24] 첫 픽 감점: 손해가 유의할 때만, 고정값. 못 읽은 픽은 첫 픽 묶음에 들어가지 않는다.
   {
-    const X=fresh(); const A=X.byEn['Ahri'];
-    for(let i=0;i<12;i++)X.live.matches.push(X.migrateMatch({lane:'mid',pick:A.id,won:true,ally:[],enemy:[],t:NOW-(30-i)*1e6}));
-    X.computeFam(); const l0=X.computeExplorationLoad();
-    X.live.matches.push(X.migrateMatch({lane:'mid',pick:'Ghost',won:true,ally:[],enemy:[],t:NOW-1e6}));
-    X.computeFam(); assert.equal(X.computeExplorationLoad(),l0,'v20: an unresolved pick must not raise the exploration load');
+    const X=fresh(); await new Promise(r=>setTimeout(r,20));
+    const ids=X.DB.map(c=>c.id), M=X.live.matches; let t=NOW-400*1e6;
+    const push=(id,won)=>M.push(X.migrateMatch({schema:5,lane:'mid',pick:id,top:id,top3:[],ally:[],enemy:[],won,t:t+=1e6}));
+    X.state.lane='mid'; X.state.ally=[]; X.state.enemy=[]; X.state.bans=[];
+    const fresh0=ids[ids.length-1];
+    X.computeFam(); X.invalidateSelfCheck();
+    assert.equal(X.score(X.byId[fresh0]).familiarity,0,'v24: no record, no measured first-pick loss, no penalty');
+    for(let i=0;i<20;i++)push(ids[i],i<6);                          // 첫 판 20판 6승
+    for(let i=0;i<15;i++){push(ids[i],true);push(ids[i],i<6);}      // 2~3판째 30판 21승
+    X.computeFam(); X.invalidateSelfCheck();
+    assert.ok(X.firstPickFact(),'v24: fixture must make the first-pick loss significant');
+    assert.equal(X.score(X.byId[fresh0]).familiarity,-6,'v24: a measured first-pick loss gives the flat penalty');
+    assert.equal(X.score(X.byId[ids[0]]).familiarity,0,'v24: champions already played are not first picks');
+    const f0=X.firstPickFact().first.n;
+    push('Ghost',false); X.computeFam(); X.invalidateSelfCheck();
+    assert.equal(X.firstPickFact().first.n,f0,'v24: an unresolved pick is not a first pick');
+    // 채점 재연은 그 판까지의 판만으로 감점을 켠다 — 초반 판에서 오늘의 사실을 미리 쓰면 안 된다.
+    push(fresh0,false); X.computeFam(); X.invalidateSelfCheck();
+    const rows=X.replayPass(false);
+    assert.ok(rows.slice(0,20).every(r=>r.fp===0),'v24: replay must not apply today\'s first-pick fact to early games');
+    assert.equal(rows[rows.length-1].fp,-6,'v24: once the loss was measured at that point, replay applies the penalty');
   }
   // 필요 판수는 p 와 같은 양측 검정에서 나온다(한쪽 꼬리로 바꾸면 46판처럼 2.7배 작게 나온다)
   {

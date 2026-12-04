@@ -726,7 +726,7 @@ button:disabled{cursor:not-allowed;opacity:.38}
       <button class="tibtn" id="teamIssueBtn" aria-pressed="false" onclick="toggleTeamIssue()"
         title="트롤·잠수·역할 미준수 등 내가 통제할 수 없던 판">⚠ 팀 문제</button>
       <button class="iconbtn" onclick="closePerfRow()">완료</button>
-      <span class="pfhint">건너뛰어도 됩니다 · 팀운과 무관하게 <b>내 픽이 맞았는지</b>를 학습합니다 · <b>팀 문제</b>로 표시한 패배는 챔피언 평가에서 중립(0.5)으로 계산됩니다</span>
+      <span class="pfhint">건너뛰어도 됩니다 · 승패와 함께 <b>내 플레이</b>를 기록합니다 · <b>팀 문제</b>로 표시한 패배는 챔피언 평가에서 중립(0.5)으로 계산됩니다</span>
     </div>
   </div>
   <p class="footer-note">통계는 판단 보조 정보이며 승리를 보장하지 않습니다. 중국 서버 랭크 구간별 일일 통계(기본 Diamond+)를 사용하고 저표본 역할은 보수적으로 보정합니다. 직전 패치 대비 변화는 표시만 하고 점수에는 넣지 않습니다.</p>
@@ -1042,12 +1042,14 @@ function buildMeta(m){
 }
 let META_SNAPSHOT=buildMeta(window.WR_STATS_META);
 const MAX_PICKS={ally:4,enemy:5,ban:10};
-/* [v9.1] 첫 픽 감점의 상한. 감점 자체는 고정값이 아니라 '지금 새 챔을 몇 개나
-   동시에 벌이고 있는가'(explorationLoad)로 정해진다 — 아무것도 안 벌였으면 0이다.
-   v8은 이 값을 0으로 고정했는데, 한 번도 안 해본 챔은 정의상 실측이 없어서
-   처음 잡는 챔의 실제 손해(42% vs 66%)가 영영 값매김되지 않았다.
-   상한을 낮게 두는 이유는 그대로다 — 정말 좋은 신규 픽은 여전히 올라와야 한다. */
-const FIRST_PICK_MAX_PENALTY=6;
+/* [v24] 첫 픽 감점은 고정값이고, 내 전적에서 '처음 잡는 챔이 2~3판째보다 진다'가
+   통계적으로 뒷받침될 때(firstPickFact)만 켠다. v9.1~v23 은 감점을 '지금 새 챔을 몇 개나
+   동시에 벌이고 있는가'(탐색 부하)로 키웠는데, 398판 실측에서 부하는 첫 픽 승률을 가르지
+   못했다 — 부하 0~1 에서 42%(19판), 2 이상에서 38%(37판), p=0.76. 재지 않은 신호라 뺐다.
+   채점 재연 AUC: 부하 비례 0.560, 감점 없음 0.552, 게이트 없는 고정 0.564, 이 방식(게이트+고정) 0.556 —
+   모두 오차(±0.03) 안이라 성능으로 고른 게 아니라 '잰 것만 점수에 넣는다'로 골랐다.
+   값 6 은 예전 상한 그대로다 — 이 표본에 맞춰 새로 고르지 않았다. */
+const FIRST_PICK_PENALTY=6;
 /* [v18] '손에 익은 픽 우선'이 순서를 바꿀 수 있는 점수 폭. 실사용에서 사용자가
    이탈할 때 감수한 점수 손해가 평균 2.4점(61.4 → 59.0)이라 그 근처로 잡았다.
    이보다 넓히면 '추천'이 아니라 '내 챔폭 정렬'이 된다. */
@@ -1170,25 +1172,11 @@ function foldMatch(map,m){
 function computeFam(){
   famMap={};
   matches.forEach(m=>foldMatch(famMap,m));
-  computeExplorationLoad();
   invalidateSelfCheck();
 }
-/* [v9.1] 탐색 부하 = 최근 10판에서 '새로 시작한' 챔이 몇 종인가.
-   실사용에서 처음 잡는 챔 42%(38판) vs 2~3판째 66%(44판) — 24%p 차이다.
-   분석 탭은 이미 "새 챔은 한 번에 하나씩만"이라 조언하고 있었는데 엔진은
-   그 조언을 따르지 않았다. 이 값이 추천에서 신규 픽의 속도를 조절한다. */
-let explorationLoad=0;
-function computeExplorationLoad(){
-  const seen={}, window=Math.max(0,matches.length-10), started=new Set();
-  matches.forEach((m,i)=>{
-    if(m.pick==null)return;                          // [v20] 못 읽은 픽은 '새 챔 시도'가 아니다
-    const before=seen[m.pick]||0;
-    if(i>=window&&before<=1)started.add(m.pick);     // 최근 10판 중 사실상 첫 시도
-    seen[m.pick]=before+1;
-  });
-  explorationLoad=started.size;
-  return explorationLoad;
-}
+/* [v24] 채점 재연(replayPass)이 그 판 당시의 첫 픽 판단을 끼워 넣는 자리. null 이면 지금 전적으로 판단한다. */
+let _fpGateOverride=null;
+const firstPickGateOn=()=>_fpGateOverride!=null?_fpGateOverride:!!firstPickFact();
 /* 숙련도 = "이 챔으로 내가 실제로 얼마나 잘하는가".
    판수는 보너스가 아니라 추정의 확신도로만 쓴다. 판수를 가산점으로 주면
    많이 졌는데도 숙련이 높게 나와(예: 13판 38%가 54점) 손해 보는 픽을 계속 밀게 된다.
@@ -2598,17 +2586,12 @@ function score(cand){
      30판 미만이면 아무것도 하지 않고, 설정에서 끌 수 있다. */
   const TR=axisTrust();
   const cw = ((weights.recMode==='meta') ? W.comfort*(0.35+0.5*evidence) : W.comfort)*TR.comfort;
-  /* [v9.1] 첫 픽을 막지는 않되, 한 번에 여러 개를 벌이지는 않게 한다.
-     실측: 처음 잡는 챔 42%(38판) vs 2~3판째 66%(44판) — 24%p 손해다.
-     v8은 "실패가 쌓인 것만 깎는다"고 했지만, 한 번도 안 해본 챔은 정의상 실측이
-     없으므로 이 손해는 영원히 값매김되지 않는다. 그렇다고 감점을 고정하면
-     새 챔을 못 늘린다. 그래서 '지금 몇 개를 동시에 벌이고 있는가'로 조절한다 —
-     벌여놓은 게 없으면 감점 0, 이미 두세 개면 소폭 감점. 상한을 둬서 정말 좋은
-     신규 픽은 여전히 올라온다. */
+  /* [v24] 첫 픽 감점 — 내 전적에서 처음 잡는 챔의 손해가 실측될 때만, 고정 FIRST_PICK_PENALTY.
+     한 번도 안 해본 챔은 정의상 실측이 없어 이 손해가 숙련 축에 잡히지 않는다. */
   const games=playCount(cand.id);
   const firstPick = games===0 && !cInfo.manual;
   const lfm=famMap[cand.id], laneFirst = games>0 && !(lfm&&lfm.lane&&lfm.lane[state.lane]&&lfm.lane[state.lane].n>0);   // [v24] autoFam 꺼도 실측 기준          // 챔은 해봤지만 이 라인은 처음 — 표시용(점수 무관)
-  const familiarity = firstPick ? -Math.min(FIRST_PICK_MAX_PENALTY,Math.max(0,explorationLoad-1)*3)
+  const familiarity = (firstPick&&firstPickGateOn()) ? -FIRST_PICK_PENALTY
                     : 0;
   const teamAxis=clamp(50+team,0,100);
   const counterAxis=clamp(50+counter,0,100);
@@ -2760,13 +2743,17 @@ function firstPickFact(){
   _fpfKey=key;
   const seen={},F={n:0,w:0},Ea={n:0,w:0};
   for(const m of matches.slice().sort((a,b)=>a.t-b.t)){
+    if(m.pick==null||!byId[m.pick])continue;          // [v24] 못 읽은 픽은 '처음 잡은 챔'이 아니다
     const c=seen[m.pick]||0; const b=c===0?F:c<3?Ea:null;
     if(b){b.n++;if(m.won)b.w++;} seen[m.pick]=c+1;
   }
-  if(F.n<MIN_BUCKET||Ea.n<MIN_BUCKET){_fpfVal=null;return null;}
-  const gap=Ea.w/Ea.n-F.w/F.n, p=propDiffP(F.w,F.n,Ea.w,Ea.n);
-  _fpfVal=(gap>0&&p<=SIG_P)?{first:F,early:Ea,gap,p}:null;
+  _fpfVal=firstPickGate(F,Ea);
   return _fpfVal;
+}
+function firstPickGate(F,Ea){
+  if(F.n<MIN_BUCKET||Ea.n<MIN_BUCKET)return null;
+  const gap=Ea.w/Ea.n-F.w/F.n, p=propDiffP(F.w,F.n,Ea.w,Ea.n);
+  return (gap>0&&p<=SIG_P)?{first:F,early:Ea,gap,p}:null;
 }
 /* [v20] 챔폭(수동 숙련)도 키에 넣는다. score() 는 pool 을 읽는데 키는 전적·가중치만 봐서,
    설정에서 챔폭을 바꿔도 축별 성적표·자동 보정·보정표가 다음 판을 기록할 때까지 옛 값으로
@@ -2783,17 +2770,17 @@ function replayPass(useTrust){
   const key=(useTrust?'T':'N')+selfCheckKey();
   if(_replayCache[key])return _replayCache[key];
   const M=matches.slice().sort((a,b)=>a.t-b.t);
-  const savedFam=famMap, savedLoad=explorationLoad, savedState=state, savedNeutral=_axisNeutral;
+  const savedFam=famMap, savedGate=_fpGateOverride, savedState=state, savedNeutral=_axisNeutral;
   const savedStats=ROLE_STATS, savedPrev=ROLE_STATS_PREV;
-  const acc={}, out=[], flags=[];
+  const acc={}, out=[], FP={n:0,w:0}, EA={n:0,w:0};
   _axisNeutral=!useTrust;
   try{
     M.forEach(m=>{
       const c=byId[m.pick];
       if(c){
         famMap=acc;
-        // 그 시점의 탐색 부하 = 최근 10판 중 사실상 첫 시도였던 챔 종수
-        explorationLoad=new Set(flags.slice(-10).filter(f=>f.started).map(f=>f.id)).size;
+        // 그 시점까지의 판만으로 첫 픽 손해가 뒷받침됐는가(오늘 전적을 미리 보지 않는다)
+        _fpGateOverride=!!firstPickGate(FP,EA);
         state={lane:m.lane,ally:(m.ally||[]).slice(),enemy:(m.enemy||[]).slice(),
                bans:[],laneMark:m.laneMark!=null?m.laneMark:null};
         const hist=statsForMatch(m), tbl=hist?hist.tbl:savedStats;
@@ -2803,14 +2790,14 @@ function replayPass(useTrust){
         }
         const s=score(c);
         out.push({m,won:!!m.won,asOf:hist?hist.how:'today',laner:s.laner,lanerConf:s.lanerConf,total:s.total,base:s.base,tier:s.cTier,
-          team:s.teamAxis,counter:s.counterAxis,
+          team:s.teamAxis,counter:s.counterAxis,fp:s.familiarity,
           hasAlly:state.ally.length>0,hasEnemy:state.enemy.length>0});
       }
-      if(c)flags.push({id:m.pick,started:((acc[m.pick]&&acc[m.pick].n)||0)<=1});
+      if(c){const k=(acc[m.pick]&&acc[m.pick].n)||0, b=k===0?FP:k<3?EA:null; if(b){b.n++;if(m.won)b.w++;}}
       foldMatch(acc,m);
     });
   }finally{
-    famMap=savedFam; explorationLoad=savedLoad; state=savedState; _axisNeutral=savedNeutral;
+    famMap=savedFam; _fpGateOverride=savedGate; state=savedState; _axisNeutral=savedNeutral;
     // 채점 중에 바꿔 끼운 통계를 반드시 되돌린다. 배정 캐시는 옛 표로 푼 값일 수 있어 비운다.
     if(ROLE_STATS!==savedStats||ROLE_STATS_PREV!==savedPrev){ROLE_STATS=savedStats;ROLE_STATS_PREV=savedPrev;_asgKey=null;}
   }
@@ -3237,9 +3224,7 @@ function render(){
     else if(s.firstPick){
       const fpf=firstPickFact();
       badge+=fpf
-        ? `<span class="bd-first hot" title="내 전적 — 처음 잡는 챔 ${fpf.first.w}승 ${fpf.first.n-fpf.first.w}패, 2~3판째 ${fpf.early.w}승 ${fpf.early.n-fpf.early.w}패 (우연일 확률 ${fpf.p<0.01?'1% 미만':Math.round(fpf.p*100)+'%'})${s.familiarity<0?` · 지금 새 챔 ${explorationLoad}종 진행중`:''}">첫 픽 · 내 첫 픽 승률 ${Math.round(fpf.first.w/fpf.first.n*100)}% <small>vs 2~3판째 ${Math.round(fpf.early.w/fpf.early.n*100)}%</small></span>`
-        : s.familiarity<0
-        ? `<span class="bd-first" title="새로 시작한 챔이 이미 ${explorationLoad}종 — 한 번에 하나씩 늘리는 편이 유리합니다">첫 픽 · 탐색 ${explorationLoad}종 진행중</span>`
+        ? `<span class="bd-first hot" title="내 전적 — 처음 잡는 챔 ${fpf.first.w}승 ${fpf.first.n-fpf.first.w}패, 2~3판째 ${fpf.early.w}승 ${fpf.early.n-fpf.early.w}패 (우연일 확률 ${fpf.p<0.01?'1% 미만':Math.round(fpf.p*100)+'%'})${s.familiarity<0?` · 점수 −${FIRST_PICK_PENALTY}`:''}">첫 픽 · 내 첫 픽 승률 ${Math.round(fpf.first.w/fpf.first.n*100)}% <small>vs 2~3판째 ${Math.round(fpf.early.w/fpf.early.n*100)}%</small></span>`
         : `<span class="bd-first">첫 픽</span>`;
     }
     // 등록 숙련도가 실제 성과로 조정된 경우 그 사실을 드러낸다.
@@ -3949,15 +3934,20 @@ function analysisModel(){
        '알고 시작한' 은 확정(0.75 이상)만 — 3% 짜리 추정을 안 것으로 치지 않는다. */
     const lanerKnown=new Map();
     M.forEach(m=>{lanerKnown.set(m,!!(m.enemy||[]).length&&oppConf(m)>=0.75);});
+    /* [v24] 메모는 내 전적에서 잰 것만 말한다. 첫 픽 손해가 뒷받침되지 않으면 그렇다고 적는다. */
+    const fpf0=firstPickFact();
+    const fpNote=fpf0
+      ? `처음 잡는 판이 늘었습니다 — 내 전적에서 처음 잡는 챔 ${Math.round(fpf0.first.w/fpf0.first.n*100)}%(${fpf0.first.n}판) vs 2~3판째 ${Math.round(fpf0.early.w/fpf0.early.n*100)}%(${fpf0.early.n}판)`
+      : '처음 잡는 판이 늘었습니다 — 다만 첫 픽이 더 진다는 것은 내 전적에서 아직 확인되지 않았습니다';
     const items=[
       cmp('처음 잡는 챔 비율',m=>firstFlag.get(m),'behavior',(a,b)=>a>b,
-        '새 챔이 늘면 단기 승률은 떨어진다 — 늘리는 건 좋지만 한 번에 하나씩'),
+        fpNote),
       cmp('상대를 4명 이상 입력한 판',m=>(m.enemy||[]).length>=4,'behavior',(a,b)=>a<b,
         '입력이 줄면 상성·조합 계산이 그만큼 꺼진 채로 추천된다'),
       cmp('내 라인 상대를 알고 시작한 판',m=>lanerKnown.get(m),'behavior',(a,b)=>a<b,
         '맞라인을 안 넣으면 라인 상성이 통째로 꺼진다'),
       cmp('한 세션 3판째 이후',m=>ordFlag.get(m)>=2,'behavior',(a,b)=>a>b,
-        '길게 이어서 하면 뒤 판의 승률이 떨어질 수 있다'),
+        '한 세션 뒤쪽 판의 비중이 늘었습니다 — 이 비교만으로 피로 탓이라고 할 수는 없습니다'),
       cmp('팀 문제로 표시한 판',m=>isUncontrolled(m),'context',(a,b)=>a>b,
         '표시가 늘었다면 체감이 나빠진 이유일 수 있다(자기 신고라 해석은 조심)',canFlagTeam),
     ].filter(Boolean);
@@ -4106,7 +4096,7 @@ function analysisModel(){
       p:propDiffP(exp.first.w,exp.first.n,exp.early.w,exp.early.n),
       need:gamesToDecide(exp.first.w,exp.first.n,exp.early.w,exp.early.n,1),
       d:`처음 잡는 챔 <b>${Math.round(exp.first.w/exp.first.n*100)}%</b>(${exp.first.n}판) vs 2~3판째 <b>${Math.round(exp.early.w/exp.early.n*100)}%</b>(${exp.early.n}판).`,
-      act:'새 챔은 한 번에 하나씩만 늘리는 편이 유리합니다.'});
+      act:'새 챔을 꺼낼 때는 첫 판의 이 손해를 감안하세요. 추천도 이 차이가 뒷받침될 때만 첫 픽에 감점을 붙입니다.'});
   }
   const big=out.lanes.filter(l=>l.n>=MIN_BUCKET);
   const goal=(weights.goal==='winrate')?'winrate':'allround';
@@ -4204,8 +4194,7 @@ function analysisModel(){
   if(out.opp.none.n>=MIN_BUCKET&&out.opp.sure.n>=MIN_BUCKET){
     const share=out.opp.none.n/(out.opp.none.n+out.opp.sure.n+out.opp.guess.n);
     if(share>=0.2)ins.push({t:'내 라인 상대를 입력하지 않은 판이 많습니다',kind:'fact',
-      d:`상대를 넣은 판 중 <b>${Math.round(share*100)}%</b>에서 내 라인 상대가 빠져 있어 상성 계산이 꺼진 채로 추천됐습니다.`
-        +` 다른 라인 픽보다 <b>맞라인 한 명</b>을 먼저 넣는 편이 추천을 가장 많이 바꿉니다.`});
+      d:`상대를 넣은 판 중 <b>${Math.round(share*100)}%</b>에서 내 라인 상대가 빠져 있어 라인 상성 계산이 꺼진 채로 추천됐습니다.`});
   }
   /* [v9] 엔진이 스스로 틀렸다고 말할 수 있어야 한다. 점수가 높을수록 이겨야
      정상인데, 실제로 역전돼 있으면 사용자가 점수를 덜 믿도록 알려준다. */
@@ -4218,10 +4207,11 @@ function analysisModel(){
       d:`점수 상위 절반 <b>${Math.round(hi*100)}%</b>(${out.calib.high.n}판) vs 하위 절반 <b>${Math.round(lo*100)}%</b>(${out.calib.low.n}판)로 방향이 뒤집혀 있습니다.`,
       act:'점수는 후보를 좁히는 용도로만 쓰고, 같은 라인 안에서 손에 익은 픽을 고르세요.'});
   }
+  /* [v24] '한 번만 잡고 버린 챔'의 승률은 사후 묶음이다 — 이겼으면 계속 잡았을 테니(생존 편향)
+     낮게 나올 수밖에 없다. 개수만 세고, 승률은 그 판 당시 기준으로 센 첫 픽 비교(위)에 맡긴다. */
   if(out.oneOff.length>=8){
-    const ow=out.oneOff.filter(c=>c.w).length;
-    ins.push({t:'한 번만 잡고 버린 챔이 많습니다',kind:'fact',
-      d:`${out.oneOff.length}종 · 합계 <b>${Math.round(ow/out.oneOff.length*100)}%</b>. 챔을 3~4개로 좁히면 숙련이 쌓입니다.`});
+    ins.push({t:'한 번만 잡고 그친 챔이 많습니다',kind:'fact',
+      d:`<b>${out.oneOff.length}종</b>을 한 판씩만 했습니다. 이 묶음의 승률은 보여주지 않습니다 — 이긴 챔은 계속 잡게 되니 사후에 모으면 낮게 나올 수밖에 없습니다. 처음 잡는 판의 실제 성적은 '처음 잡는 챔' 비교를 보세요.`});
   }
   return out;
 }
@@ -4578,14 +4568,14 @@ function renderAnalysis(){
     <div class="dxh"><span class="dxt">내 개인 성과</span><span class="dxn">${a.perf.n}판 기록됨</span></div>
     <div class="dxs">평균 성과 <b>${Math.round(a.perf.avg*100)}/100</b> <span style="color:var(--dimmer)">(등급만, 승패 제외)</span>
       · 졌지만 내가 최우수 <b>${a.perf.carried}판</b>${a.perf.threw?` · 이겼지만 부진 <b>${a.perf.threw}판</b>`:''}<br>
-      성과는 팀운과 분리된 신호라 승패보다 적은 표본으로도 픽 적합도를 판단합니다.</div></div>`
+      성과 등급은 승패와 함께 움직이므로(이긴 판이 등급도 높다) 팀운과 완전히 분리된 신호는 아닙니다.</div></div>`
     :`<div class="dx"><div class="dxh"><span class="dxt">내 개인 성과</span><span class="dxn">미기록</span></div>
       <div class="dxs">결과를 기록할 때 <b>MVP·SVP</b>를 같이 눌러두면, 트롤 만나서 진 판이 챔피언 평가를 깎지 않습니다.</div></div>`;
 
   const champCard=a.champs.length?`<div class="dx">
     <div class="dxh"><span class="dxt">주요 챔피언</span><span class="dxn">3판 이상</span></div>
     ${a.champs.slice(0,10).map(c=>barRow(champName(c.id),c.w,c.n)).join('')}
-    ${a.oneOff.length?`<div class="dxs">그 외 <b>${a.oneOff.length}종</b>을 한 판씩만 사용했습니다 (합계 ${Math.round(a.oneOff.filter(c=>c.w).length/a.oneOff.length*100)}%).</div>`:''}
+    ${a.oneOff.length?`<div class="dxs">그 외 <b>${a.oneOff.length}종</b>을 한 판씩만 사용했습니다.</div>`:''}
     </div>`:'';
 
   body.innerHTML=verdict+diagCard+insights+adhereCard+spark+growCard+calibCard+axisCard+oppCard+inputCard+expCard+laneCard+duoCard+tiCard+dailyCard+perfCard+champCard;
