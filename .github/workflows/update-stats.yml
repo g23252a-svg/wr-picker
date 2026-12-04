@@ -17,6 +17,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,13 +25,15 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Fetch upstream stats
         run: |
+          # [v24] 기본 셸은 bash -e 라, pipefail 아래에서 exit 2 가 나면 아래 분기에 닿기 전에 스텝이
+          # 끝났다(경고로 넘겨야 할 '새 챔 미등록'이 실패가 됨). || 로 받아 -e 를 피한다.
           set -o pipefail
-          node scripts/fetch-stats.mjs 2>&1 | tee fetch.log
-          code=${PIPESTATUS[0]}
+          code=0
+          node scripts/fetch-stats.mjs 2>&1 | tee fetch.log || code=${PIPESTATUS[0]}
           # exit 2 = snapshot written, but some upstream champions are not in the
           # champion DB yet. Surface it loudly without blocking the data update.
           if [ "$code" = "2" ]; then

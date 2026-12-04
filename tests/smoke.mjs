@@ -598,8 +598,17 @@ assert.ok(/const BOT_DUO_DAMP=0\.\d+/.test(html),'bot-lane damping missing');
 assert.ok(html.includes('const GUIDE_LANE='),'guide lane map missing');
 assert.ok(html.includes('function guideRelWeight('),'lane-aware guide relation missing');
 assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a lane');
-for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.counteredBy||[],g.synergy||[])))
-  assert.ok(rel.lane,'every guide relation must carry a lane tag');
+/* [v24] 태그가 없을 수도 있다 — 수집기는 링크·아이콘 개수가 어긋나면 태그를 비운다(밀린 태그보다 낫다).
+   대신 대부분은 태그가 있어야 하고, 태그 없는 관계는 약한 가중치만 받아야 한다. */
+{
+  const rels=Object.values(guides.champions).flatMap(g=>[].concat(g.counteredBy||[],g.synergy||[]));
+  assert.ok(rels.filter(r=>r.lane).length>=rels.length*0.9,'v24: most guide relations should still carry a lane tag');
+  const wsrc=html.slice(html.indexOf('function guideRelWeight('),html.indexOf('function guideMatchup('));
+  const guideRelWeight=new Function('GUIDE_LANE',wsrc+'\nreturn guideRelWeight;')({mid:'mid',support:'sup'});
+  assert.equal(guideRelWeight({counteredBy:[{slug:'x'}]},'x','mid'),5,'v24: an untagged relation is weak in every lane');
+  assert.equal(guideRelWeight({counteredBy:[{slug:'x',lane:'mid'}]},'x','mid'),14);
+  assert.equal(guideRelWeight({counteredBy:[{slug:'x',lane:'support'}]},'x','mid'),5);
+}
 {
   const laneMap=Function(`return ${html.match(/const GUIDE_LANE=\{[^}]*\}/)[0].replace('const GUIDE_LANE=','')}`)();
   const seen=new Set(Object.values(guides.champions)
@@ -608,10 +617,8 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   const relWeight=Function('GUIDE_LANE',
     html.match(/function guideRelWeight\(g,slug,lane\)\{[\s\S]*?\n\}/)[0]+'\nreturn guideRelWeight;')(laneMap);
   // 럭스의 가이드는 서폿 기준이다 — 미드 럭스를 상대할 때 그대로 쓰면 안 된다.
-  const lux=guides.champions['Lux'], pyke=guides.champions['Pyke'];
-  assert.ok(lux&&pyke,'Lux/Pyke guides needed for this check');
-  assert.ok((lux.counteredBy||[]).some(r=>r.slug===pyke.slug&&r.lane==='support'),
-    'expected Lux to list Pyke as a support-lane counter');
+  // [v24] 주간 가이드 갱신으로 실제 목록이 바뀌어도 규칙 검사가 깨지지 않도록 합성 자료로 잰다.
+  const pyke={slug:'pyke'}, lux={counteredBy:[{slug:'pyke',lane:'support'}]};
   assert.equal(relWeight(lux,pyke.slug,'sup'),14,'same-lane guide counter must keep full weight');
   assert.equal(relWeight(lux,pyke.slug,'mid'),5,'off-lane guide counter must be damped');
   assert.ok(relWeight(lux,pyke.slug,'mid')>0,'off-lane guide counter must not be discarded');
@@ -1498,7 +1505,19 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   assert.ok(b.brackets.challenger,'v20: a bracket missing from the last days must still get a baseline from the days that have it');
   assert.deepEqual([b.brackets.challenger.days,b.brackets.challenger.from,b.brackets.challenger.updated,b.brackets.challenger.stats.A.mid.win],
     [2,'2026-09-17','2026-09-18',61]);
-  assert.ok(latest.prev&&latest.prev.brackets.challenger&&latest.prev.brackets.apex,'v20: shipped baseline must cover every bracket that has previous-patch data');
+  /* [v24] 기대 구간을 하드코딩하지 않고 아카이브에서 다시 계산한다 — 업스트림이 구간을 늘리거나 줄여도
+     '배포된 기준선이 직전 패치 자료가 있는 모든 구간을 덮는가'만 검사한다. */
+  {
+    const hist=new URL('../data/history/',import.meta.url);
+    const arcs=fs.readdirSync(hist).filter(f=>/^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort()
+      .map(f=>JSON.parse(fs.readFileSync(new URL(f,hist),'utf8'))).filter(a=>a.updated<latest.updated);
+    const want=patchBaseline(arcs,latest.patch);
+    if(want){
+      assert.ok(latest.prev,'v20: a previous-patch baseline exists in the archives but was not shipped');
+      assert.deepEqual(Object.keys(latest.prev.brackets).sort(),Object.keys(want.brackets).sort(),
+        'v20: shipped baseline must cover every bracket that has previous-patch data');
+    }
+  }
   const fetchSrc=fs.readFileSync(new URL('../scripts/fetch-stats.mjs',import.meta.url),'utf8');
   assert.ok(/if\(!rebuild&&newestArchived&&updated<newestArchived\)\{/.test(fetchSrc),'v20: an older upstream "updated" must not rewind the data');
   assert.ok(/const knownOnly=\(stats,known\)=>/.test(fetchSrc)&&/stats:knownOnly\(b\.stats,known\)/.test(fetchSrc),
@@ -1776,5 +1795,26 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   assert.ok(/기준 패치 1\.3 가 대상 패치 1\.2 보다 새것/.test(trendReport(A,['A'],{patch:'1.2',base:'1.3'}).error),'v24: a newer base is reported as such');
 }
 
+
+
+/* [v24] 패치 라벨 규칙은 한 곳(scripts/patch-label.mjs)에서 — 앱의 정규식과 어긋나면 수집기는 통과시킨
+   라벨을 앱이 버리거나, 비교할 수 없는 라벨이 경고 없이 들어온다. */
+{
+  const {SAFE_PATCH,COMPARABLE_PATCH}=await import('../scripts/patch-label.mjs');
+  assert.ok(html.includes(`/${SAFE_PATCH.source}/.test(raw.patch||'')`),'v24: app and collector must share the safe patch regex');
+  assert.ok(html.includes(`/${COMPARABLE_PATCH.source}/.test(String(raw.patch||''))`),'v24: app and collector must share the comparable patch regex');
+  const fsrc=fs.readFileSync(new URL('../scripts/fetch-stats.mjs',import.meta.url),'utf8');
+  assert.ok(/SAFE_PATCH\.test\(payload\.patch/.test(fsrc)&&/COMPARABLE_PATCH\.test\(payload\.patch\)\)unknown\.add/.test(fsrc),
+    'v24: an incomparable patch label must surface as a warning (exit 2)');
+  assert.ok(/known\.has\(name\)&&r\.slug/.test(fsrc),'v24: the guide roster is limited to champions the app knows');
+  const gsrc=fs.readFileSync(new URL('../scripts/fetch-guides.mjs',import.meta.url),'utf8');
+  assert.ok(/lane:paired\?lanes\[i\]:null/.test(gsrc),'v24: lane tags are paired only when counts match');
+  for(const wf of ['update-stats.yml','update-guides.yml']){
+    const y=fs.readFileSync(new URL('../.github/workflows/'+wf,import.meta.url),'utf8');
+    assert.ok(/timeout-minutes:/.test(y)&&/for i in 1 2 3 4/.test(y),`v24: ${wf} needs a timeout and push retries`);
+  }
+  const ys=fs.readFileSync(new URL('../.github/workflows/update-stats.yml',import.meta.url),'utf8');
+  assert.ok(/\| tee fetch\.log \|\| code=\$\{PIPESTATUS\[0\]\}/.test(ys),'v24: exit 2 must survive bash -e');
+}
 
 console.log(`WR Picker smoke tests passed: ${champions.length} champions, ${rows.length} role rows.`);
