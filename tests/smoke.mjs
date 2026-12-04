@@ -178,7 +178,9 @@ assert.ok(html.includes('function setGoal('),'goal toggle missing');
 assert.ok(html.includes('다른 라인보다 확실히 낮습니다'),'allround advice missing');
 // [v24] 라인 차이가 유의해도 '챔 문제'라는 원인은 그 비교에서 나오지 않는다.
 assert.ok(!html.includes('라인이 아니라 챔 문제입니다'),'v24: lane gap must not be reported as a champion cause');
-assert.ok(html.includes('주력을 좁히세요'),'lane-narrowing advice missing');
+assert.ok(html.includes('에 챔이 흩어져 있습니다'),'lane-scatter fact missing');
+// [v24] '주력을 좁히면 숙련이 쌓인다'는 4판째 이상 vs 2~3판째가 유의하게 위일 때만 말한다.
+assert.ok(!/숙련이 (빨리 )?쌓입니다/.test(html),'v24: concentration advice must be gated on the measured experience gain');
 assert.ok(html.includes('const topP=')&&html.includes('const subP='),'Korean particle helpers missing');
 assert.ok(!/\$\{LANEKR\[[^\]]+\]\}(는|가) /.test(html),'hardcoded Korean particle after lane name');
 // [v8.3] 전술 브리핑 — 가이드 원문 요약을 앱에서 보여준다.
@@ -1433,6 +1435,19 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
       'v24: 2 wins in 3 games is not a keep/drop verdict');
     assert.ok(L.keep.some(c=>c.id===ids[1]),'v24: a large significant gap still earns the keep label');
     assert.ok(L.drop.some(c=>c.id===ids[2]),'v24: and the drop label');
+  }
+  // [v24] 경험도 이득(4판째+ vs 2~3판째)이 유의하지 않으면 '주력을 좁히라'는 근거 문장이 붙지 않는다.
+  {
+    const X=fresh(); await new Promise(r=>setTimeout(r,20));
+    const ids=X.DB.map(c=>c.id), M=X.live.matches; let t=NOW-700*1e6;
+    const push=(id,won)=>M.push(X.migrateMatch({schema:5,lane:'mid',pick:id,top:id,top3:[],ally:[],enemy:[],won,t:t+=1e6}));
+    for(let k=0;k<4;k++)for(let i=0;i<6;i++)push(ids[k],i%2===0);    // 4종 × 6판, 반반
+    for(let k=4;k<34;k++)push(ids[k],k%2===0);                         // 30종 × 1판 — 흩어진 라인
+    X.computeFam(); X.invalidateSelfCheck();
+    const a=X.analysisModel();
+    assert.ok(a.expGain&&!a.expGain.up,'v24: flat experience curve is not an experience gain');
+    const sc=a.insights.find(x=>/챔이 흩어져 있습니다/.test(x.t));
+    assert.ok(sc&&!/주력 수를 줄이는/.test(sc.d),'v24: the scatter fact must not carry unmeasured advice');
   }
   // [v24] 첫 픽 감점: 손해가 유의할 때만, 고정값. 못 읽은 픽은 첫 픽 묶음에 들어가지 않는다.
   {
