@@ -175,7 +175,9 @@ assert.ok(html.includes('teamIssue'),'teamIssue must persist on records');
 // [v8.2] 목표 설정 — '전 포지션 숙련'이면 라인을 버리라는 조언을 하지 않는다.
 assert.ok(html.includes("next.goal='allround'"),'goal setting missing');
 assert.ok(html.includes('function setGoal('),'goal toggle missing');
-assert.ok(html.includes('라인이 아니라 챔 문제입니다'),'allround advice missing');
+assert.ok(html.includes('다른 라인보다 확실히 낮습니다'),'allround advice missing');
+// [v24] 라인 차이가 유의해도 '챔 문제'라는 원인은 그 비교에서 나오지 않는다.
+assert.ok(!html.includes('라인이 아니라 챔 문제입니다'),'v24: lane gap must not be reported as a champion cause');
 assert.ok(html.includes('주력을 좁히세요'),'lane-narrowing advice missing');
 assert.ok(html.includes('const topP=')&&html.includes('const subP='),'Korean particle helpers missing');
 assert.ok(!/\$\{LANEKR\[[^\]]+\]\}(는|가) /.test(html),'hardcoded Korean particle after lane name');
@@ -1047,7 +1049,8 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
   // 근거가 약하다는 사실을 설정 화면에서 숨기면 안 된다.
   assert.ok(/class="poolnote ffwarn"/.test(html)&&/근거가 확실해서 넣은 기능이 아닙니다/.test(html),
     'v18: the settings screen must state that the evidence is weak');
-  assert.ok(/순위 일치도 0\.50 — 동전던지기/.test(html),'v18: the measured AUC must be shown, not summarized away');
+  assert.ok(/\$\{ffAxisLine\(\)\}/.test(html)&&!/1순위 50% vs 이탈 80%/.test(html),
+    'v24: the settings warning must show the AUC measured now, not numbers frozen from one past dataset');
 }
 
 
@@ -1416,6 +1419,21 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
     'v20: clearing all games must not overwrite the backup file with an empty list');
   assert.ok(/if\(matches\.length\)\{try\{await window\.storage\.set\('wr_seeded','1'\);\}catch\(e\)\{\} return false;\}/.test(html),
     'v20: a device with records is marked seeded so a cleared history is not resurrected');
+  // [v24] 라인 '확실히 잘 됨/안 됨' 꼬리표는 라인 나머지와 비교해 보정 후에도 유의할 때만.
+  {
+    const X=fresh(); await new Promise(r=>setTimeout(r,20));
+    const ids=X.DB.map(c=>c.id), M=X.live.matches; let t=NOW-500*1e6;
+    const push=(id,won)=>M.push(X.migrateMatch({schema:5,lane:'mid',pick:id,top:id,top3:[],ally:[],enemy:[],won,t:t+=1e6}));
+    push(ids[0],true);push(ids[0],true);push(ids[0],false);           // 3판 2승 — 예전엔 '유지'
+    for(let i=0;i<30;i++)push(ids[1],i<26);                           // 30판 26승
+    for(let i=0;i<30;i++)push(ids[2],i<6);                            // 30판 6승
+    X.computeFam(); X.invalidateSelfCheck();
+    const L=X.analysisModel().lanes.find(l=>l.k==='mid');
+    assert.ok(!L.keep.some(c=>c.id===ids[0])&&!L.drop.some(c=>c.id===ids[0])&&L.plain.some(c=>c.id===ids[0]),
+      'v24: 2 wins in 3 games is not a keep/drop verdict');
+    assert.ok(L.keep.some(c=>c.id===ids[1]),'v24: a large significant gap still earns the keep label');
+    assert.ok(L.drop.some(c=>c.id===ids[2]),'v24: and the drop label');
+  }
   // [v24] 첫 픽 감점: 손해가 유의할 때만, 고정값. 못 읽은 픽은 첫 픽 묶음에 들어가지 않는다.
   {
     const X=fresh(); await new Promise(r=>setTimeout(r,20));
