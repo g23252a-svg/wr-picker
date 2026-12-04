@@ -845,14 +845,23 @@ for(const rel of Object.values(guides.champions).flatMap(g=>[].concat(g.countere
    그 함정에 빠져 p=0.041 로 '성과 하락'을 단정했다. 승/패로 나눠서만 판정한다. */
 {
   assert.ok(/function meanDiffP\(A,B\)\{/.test(html),'v13: mean-difference test must exist');
-  assert.ok(/if\(!A\|\|!B\|\|A\.length<3\|\|B\.length<3\)return null;/.test(html),
-    'v13: the mean test must abstain on tiny samples');
+  assert.ok(/if\(!A\|\|!B\|\|A\.length<MIN_BUCKET\|\|B\.length<MIN_BUCKET\)return null;/.test(html),
+    'v13/v24: the mean test must abstain on small samples (MIN_BUCKET per group)');
+  { /* [v24] 정규 근사 → Welch t. 교과서 임계값과 일치해야 하고, 6판짜리 묶음은 판정하지 않는다 */
+    const {loadEngine}=await import('./engine.mjs'); const E=loadEngine();
+    for(const [t,df] of [[2.228,10],[2.571,5],[12.706,1],[1.96,1e6]])assert.ok(Math.abs(E.tTwoSidedP(t,df)-0.05)<0.0005,`v24: t(${t}, df ${df}) two-sided p = 0.05`);
+    assert.equal(E.meanDiffP([0.2,0.2,0.2,0.2,0.2,0.4],[0.5,0.6,0.4,0.5,0.6,0.5,0.4,0.6,0.5]),null,'v24: 6 games is below MIN_BUCKET');
+    assert.equal(E.meanDiffP(Array(8).fill(0.2),Array(8).fill(0.2)),null,'v24: zero variance has no test');
+    const p=E.meanDiffP([0.2,0.1,0.3,0.2,0.4,0.1,0.2,0.3],[0.5,0.6,0.4,0.7,0.5,0.6,0.5,0.4,0.6]);
+    assert.ok(p>1e-5&&p<3e-5,'v24: Welch t p ≈ 1.8e-5 (normal approx would give ~5e-10): '+p);
+  }
+  assert.ok(!/진 판·이긴 판 안에서도<\/b> 성과가 내려갔습니다/.test(html)&&!/손에 익은 챔으로 좁히고 판수를 줄여 보세요/.test(html),'v24: the form card names only the group that declined and prescribes nothing it did not test');
   // perfValue() 는 승패(0.74/0.26)를 섞으므로 성과 비교에 쓰면 승률을 두 번 재게 된다.
   assert.ok(/const gradeOf=m=>PERF\[m\.perf\]\?PERF\[m\.perf\]\.v:null;/.test(html),
     'v13: the form axis must use the raw grade, not the outcome-blended perfValue');
   assert.ok(!/gradedOf=A=>A\.filter\(m=>m\.perf\)\.map\(m=>perfValue\(m\)\)/.test(html),
     'v13: perfValue blends the result in by design and must not drive the form axis');
-  assert.ok(/const declined=dropped\(\{\.\.\.fLost,p:fLost\.p!=null\?selP\(fLost\.p,2\):null\}\)\s*\|\|dropped\(\{\.\.\.fWon,p:fWon\.p!=null\?selP\(fWon\.p,2\):null\}\);/.test(html),
+  assert.ok(/const lostDown=dropped\(\{\.\.\.fLost,p:fLost\.p!=null\?selP\(fLost\.p,2\):null\}\),\s*wonDown=dropped\(\{\.\.\.fWon,p:fWon\.p!=null\?selP\(fWon\.p,2\):null\}\);\s*const declined=lostDown\|\|wonDown;/.test(html),
     'v13: the decline verdict must come from within-result comparisons, corrected for both');
   assert.ok(!/dropped\(fAll\)/.test(html),
     'v13: the confounded aggregate must never drive the verdict');

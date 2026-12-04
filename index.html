@@ -3620,13 +3620,34 @@ function propDiffP(w1,n1,w2,n2){
 /* [v13] 두 집단의 평균이 다른가 — Welch 근사(정규). 성과 등급은 순서형이라
    엄밀히는 순위검정이 맞지만, 등급값이 0..1로 촘촘하고 표본이 15판 이상일 때
    차이가 크지 않다. 표본이 작으면 아래에서 아예 판정을 포기한다. */
+/* [v24] 정규 근사를 Welch–Satterthwaite 자유도의 t 분포로 바꾸고, 묶음마다 MIN_BUCKET 판을 요구한다.
+   정규 근사는 작은 표본에서 p 를 크게 과소평가했다 — 398판 시점에 진 판 6판(5판이 'bad')으로
+   p=0.022(×2=0.043)가 나와 진단 카드가 "진 판·이긴 판 안에서도 성과가 내려갔습니다"라고 단정했다.
+   t 분포(자유도 5.8)로는 p=0.063(×2=0.13). 3판끼리 등급이 모두 같으면 p≈0 이 나오던 것도 막는다. */
+function betacf(a,b,x){
+  let qab=a+b,qap=a+1,qam=a-1,c=1,d=1-qab*x/qap; if(Math.abs(d)<1e-30)d=1e-30; d=1/d; let h=d;
+  for(let m=1;m<=200;m++){const m2=2*m;
+    let aa=m*(b-m)*x/((qam+m2)*(a+m2)); d=1+aa*d; if(Math.abs(d)<1e-30)d=1e-30; c=1+aa/c; if(Math.abs(c)<1e-30)c=1e-30; d=1/d; h*=d*c;
+    aa=-(a+m)*(qab+m)*x/((a+m2)*(qap+m2)); d=1+aa*d; if(Math.abs(d)<1e-30)d=1e-30; c=1+aa/c; if(Math.abs(c)<1e-30)c=1e-30; d=1/d;
+    const del=d*c; h*=del; if(Math.abs(del-1)<3e-12)break;}
+  return h;
+}
+function lnGamma(z){const g=[76.18009172947146,-86.50532032941677,24.01409824083091,-1.231739572450155,0.1208650973866179e-2,-0.5395239384953e-5];
+  let x=z,y=z,t=x+5.5; t-=(x+0.5)*Math.log(t); let ser=1.000000000190015; for(const c of g)ser+=c/++y; return -t+Math.log(2.5066282746310005*ser/x);}
+function betaInc(a,b,x){                      // 정규화 불완전 베타 I_x(a,b)
+  if(x<=0)return 0; if(x>=1)return 1;
+  const bt=Math.exp(lnGamma(a+b)-lnGamma(a)-lnGamma(b)+a*Math.log(x)+b*Math.log(1-x));
+  return x<(a+1)/(a+b+2)?bt*betacf(a,b,x)/a:1-bt*betacf(b,a,1-x)/b;
+}
+const tTwoSidedP=(t,df)=>clamp(betaInc(df/2,0.5,df/(df+t*t)),0,1);
 function meanDiffP(A,B){
-  if(!A||!B||A.length<3||B.length<3)return null;
+  if(!A||!B||A.length<MIN_BUCKET||B.length<MIN_BUCKET)return null;
   const mu=a=>a.reduce((s,x)=>s+x,0)/a.length;
   const va=a=>{const m=mu(a);return a.reduce((s,x)=>s+(x-m)*(x-m),0)/(a.length-1);};
-  const se=Math.sqrt(va(A)/A.length+va(B)/B.length);
-  if(!(se>0))return null;
-  return clamp(2*(1-normCdf(Math.abs(mu(A)-mu(B))/se)),0,1);
+  const qa=va(A)/A.length, qb=va(B)/B.length, se=Math.sqrt(qa+qb);
+  if(!(se>1e-9))return null;                  // 부동소수 오차로 생기는 0이 아닌 분산은 분산이 아니다
+  const df=(qa+qb)**2/((qa*qa)/(A.length-1)+(qb*qb)/(B.length-1));
+  return tTwoSidedP(Math.abs(mu(A)-mu(B))/se,df);
 }
 const SIG_P=0.05;                         // 이 이하일 때만 단정형 조언으로 올린다
 /* 여러 후보 중 '가장 나쁜 것'을 골라 놓고 그 하나만 검정하면 우연히 걸릴 확률이
@@ -4014,8 +4035,9 @@ function analysisModel(){
        나눠 보면 진 판 0.373→0.389, 이긴 판 0.787→0.796 으로 둘 다 안 떨어졌다.
        구성이 바뀐 것이지 플레이가 무너진 게 아니다. 판정은 결과가 같은 판끼리만
        비교한다(다중 비교 2건). */
-    const declined=dropped({...fLost,p:fLost.p!=null?selP(fLost.p,2):null})
-                 ||dropped({...fWon,p:fWon.p!=null?selP(fWon.p,2):null});
+    const lostDown=dropped({...fLost,p:fLost.p!=null?selP(fLost.p,2):null}),
+          wonDown=dropped({...fWon,p:fWon.p!=null?selP(fWon.p,2):null});
+    const declined=lostDown||wonDown;
     const wrDown=rw/R.length<bw/B.length;
     out.diag_form={
       enough,all:fAll,lost:fLost,won:fWon,
@@ -4028,7 +4050,7 @@ function analysisModel(){
          이긴 쪽 비교가 아예 불가능한데도(meanDiffP 가 null) 카드는 "같은 결과의
          판끼리 비교하면 성과는 그대로"라고 양쪽을 다 본 것처럼 말했다.
          실제로 271판 시점에 이긴 판이 1판이었다. 어느 쪽을 실제로 쟀는지 밝힌다. */
-      testedLost:fLost.p!=null, testedWon:fWon.p!=null,
+      testedLost:fLost.p!=null, testedWon:fWon.p!=null, lostDown, wonDown,
       verdict:!enough?'unknown':declined?'decline':wrDown?'held':'unknown'
     };
     out.diag={
@@ -4333,7 +4355,7 @@ function renderAnalysis(){
               : f.testedLost
               ? `승률은 내려갔는데 <b>진 판의 성과는 그대로</b>입니다 — 지는 판에서 내 플레이가 무너진 건 아닙니다. 다만 이 구간엔 이긴 판이 ${f.won.recent.n}판뿐이라 <b>이긴 쪽은 비교하지 못했습니다.</b>`
               : `이 구간은 <b>한쪽 표본이 모자라 성과를 제대로 비교하지 못했습니다.</b> 판이 더 쌓여야 갈립니다.`)
-            : `<b>진 판·이긴 판 안에서도</b> 성과가 내려갔습니다. 이건 구성이 아니라 플레이 쪽 신호입니다 — 손에 익은 챔으로 좁히고 판수를 줄여 보세요.`}
+            : `<b>${f.lostDown&&f.wonDown?'진 판과 이긴 판 모두':f.lostDown?'진 판':'이긴 판'}</b>에서 성과 등급이 내려갔습니다(${f.lostDown?`진 판 ${f.lost.recent.n}판`:''}${f.lostDown&&f.wonDown?' · ':''}${f.wonDown?`이긴 판 ${f.won.recent.n}판`:''}). 승패 구성 탓은 아니라는 뜻이지만, <b>원인은 이 비교로 알 수 없습니다</b>.${(!f.lostDown&&f.testedLost)||(!f.wonDown&&f.testedWon)?` ${!f.lostDown&&f.testedLost?'진':'이긴'} 판의 성과는 그대로입니다.`:''}`}
             <span style="color:var(--dimmer)">결과가 같은 판끼리만 비교합니다. 전체 평균은 연패 중이면 자동으로 낮아져 아무것도 말해주지 않습니다.</span></div></div>`;
       })():''}
       ${d.changed.length
