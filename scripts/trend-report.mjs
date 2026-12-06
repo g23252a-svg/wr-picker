@@ -86,6 +86,11 @@ export function trendReport(archives,targets,{bracket='diamond',patch:wantPatch,
   /* [v23] 지난 패치를 볼 수 있게: patch 를 주면 그 패치의 마지막 아카이브까지만 쓰고, base 를 주면
      그 사이의 다른 패치를 건너뛰고 base 를 기준선으로 삼는다. 7.3e 처럼 아카이브가 하루뿐이거나
      밸런스 변경이 없는 패치를 건너뛸 때 쓴다(예: --patch=7.3f --base=7.3d). */
+  if(wantPatch&&wantBase){
+    // [v24] 기준 패치가 대상 패치보다 새것이면 '아카이브가 없음'이 아니라 그렇다고 말한다
+    const lastP=archives.map(a=>a.patch).lastIndexOf(wantPatch), firstB=archives.findIndex(a=>a.patch===wantBase);
+    if(lastP>=0&&firstB>lastP)return {patch:wantPatch,bracket,prevPatch:null,days:[],rows:[],error:`기준 패치 ${wantBase} 가 대상 패치 ${wantPatch} 보다 새것입니다`};
+  }
   if(wantPatch){
     const last=archives.map(a=>a.patch).lastIndexOf(wantPatch);
     if(last<0)return {patch:wantPatch,bracket,prevPatch:null,days:[],rows:[],error:`${wantPatch} 아카이브가 없음`};

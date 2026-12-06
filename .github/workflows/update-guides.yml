@@ -17,12 +17,15 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # [v24] 푸시 거절 시 리베이스용
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Fetch champion guides
         run: |
@@ -50,4 +53,13 @@ jobs:
           git add data/guides.json
           git commit -F commit-msg.txt
           rm -f commit-msg.txt
-          git push
+          # [v24] 통계 봇과 동시 실행 그룹이 달라 같은 시각 main 에 밀릴 수 있다 — 통계 봇과 같은 재시도.
+          for i in 1 2 3 4; do
+            git push && exit 0
+            echo "push failed (attempt $i) — rebasing onto origin/main and retrying"
+            sleep $((i*10))
+            git fetch origin main
+            git rebase origin/main || { git rebase --abort; exit 1; }
+          done
+          echo "::error title=Guides not committed::push kept failing"
+          exit 1
