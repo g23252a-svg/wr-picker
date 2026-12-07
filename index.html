@@ -385,6 +385,7 @@ button:disabled{cursor:not-allowed;opacity:.38}
 /* [v18] 재정렬된 1순위는 최고점이 아니다. 배지만 고치고 이 리본을 두면 같은 카드가
    한쪽에선 '손에 익은 픽 -2.5점', 다른 쪽에선 'BEST' 라고 말한다. */
 .rec.top1.bumped::before{content:"MY PICK"}
+.rec.top1.lanefirst::before{content:"LANE"}   /* [v24.1] 라인전 우선으로 올라온 1순위 — 최고점(BEST)이 아니다 */
 .rk{font-family:'Rajdhani';font-weight:700;font-size:20px;color:var(--dimmer);width:20px;text-align:center;flex:none}
 .rec.top1 .rk{color:var(--gold)}
 .rmid{flex:1;min-width:0}
@@ -524,8 +525,14 @@ button:disabled{cursor:not-allowed;opacity:.38}
 .decision-summary .eyebrow{font-family:'Rajdhani';font-size:10px;font-weight:700;letter-spacing:.09em;color:var(--cyan-soft);text-transform:uppercase}
 .decision-summary .pick{font-family:'Rajdhani';font-size:24px;font-weight:700;color:var(--gold-soft);line-height:1}
 .decision-summary .signal{font-size:11px;color:var(--dim);line-height:1.45}
-.decision-summary .tieline,.decision-summary .counterline{grid-column:1/-1;font-size:10.5px;color:var(--dim);line-height:1.45}
-.decision-summary .tieline span,.decision-summary .counterline span{color:var(--dimmer)}
+.decision-summary .tieline,.decision-summary .counterline,.decision-summary .laneline{grid-column:1/-1;font-size:10.5px;color:var(--dim);line-height:1.45}
+.decision-summary .tieline span,.decision-summary .counterline span,.decision-summary .laneline span{color:var(--dimmer)}
+.decision-summary .laneline{font-size:11.5px;color:var(--ink)}
+.decision-summary .laneline.warn{border-left:2px solid #b8862b;padding-left:8px}
+.decision-summary .laneline .stale{color:#e0a24a}
+.bd-type.laneup{border-color:#28513c;color:#8be0b0;background:#10241b}.bd-type.lanedn{border-color:#5a2b2b;color:#f0a0a0;background:#241010}
+[data-theme="light"] .bd-type.laneup{background:#eaf8ef;color:#1d6b43}[data-theme="light"] .bd-type.lanedn{background:#fbecec;color:#a03a3a}
+.lgsel.sm{max-width:150px;font-size:11.5px;padding:3px 6px}
 .bd-type.tie{border-color:#6b6b3a;color:#e6d98a}
 .na{color:var(--dimmer);font-style:italic}
 .decision-summary .alts{grid-column:1/-1;border-top:1px solid var(--line);padding-top:7px;margin-top:3px;font-size:10.5px;color:var(--dimmer)}
@@ -720,13 +727,18 @@ button:disabled{cursor:not-allowed;opacity:.38}
     <div class="perfrow" id="perfRow" role="group" aria-label="방금 기록한 판의 내 성과 (선택)" hidden>
       <span class="pfl" id="perfRowLabel">내 성과</span>
       <div class="pfbtns" id="perfBtns"></div>
+      <!-- [v24.1] 라인전 결과 — 승패와 따로. 사용자가 가장 먼저 보는 것을 앱이 한 번도 기록하지 않았다. -->
+      <span class="pfl" id="laneResLabel">라인전</span>
+      <div class="pfbtns" id="laneResBtns" role="group" aria-labelledby="laneResLabel"></div>
+      <label class="sr-only" for="laneOppSel">이 판의 내 라인 상대</label>
+      <select class="lgsel sm" id="laneOppSel" onchange="setMatchLaner(this.value)" title="이 판의 내 라인 상대 — 라인전 기록이 이 상대에 쌓입니다"></select>
       <label class="sr-only" for="kdaInput">KDA (킬/데스/어시)</label>
       <input class="kdain" id="kdaInput" placeholder="KDA 예: 7/2/9" inputmode="numeric" autocomplete="off"
         oninput="setKDA(this.value)">
       <button class="tibtn" id="teamIssueBtn" aria-pressed="false" onclick="toggleTeamIssue()"
         title="트롤·잠수·역할 미준수 등 내가 통제할 수 없던 판">⚠ 팀 문제</button>
       <button class="iconbtn" onclick="closePerfRow()">완료</button>
-      <span class="pfhint">건너뛰어도 됩니다 · 승패와 함께 <b>내 플레이</b>를 기록합니다 · <b>팀 문제</b>로 표시한 패배는 챔피언 평가에서 중립(0.5)으로 계산됩니다</span>
+      <span class="pfhint">건너뛰어도 됩니다 · 승패와 함께 <b>내 플레이</b>를 기록합니다 · <b>라인전</b> 결과는 (내 챔, 라인 상대)별로 쌓여 다음 추천 순서에 쓰입니다 · <b>팀 문제</b>로 표시한 패배는 챔피언 평가에서 중립(0.5)으로 계산됩니다</span>
     </div>
   </div>
   <p class="footer-note">통계는 판단 보조 정보이며 승리를 보장하지 않습니다. 중국 서버 랭크 구간별 일일 통계(기본 Diamond+)를 사용하고 저표본 역할은 보수적으로 보정합니다. 직전 패치 대비 변화는 표시만 하고 점수에는 넣지 않습니다.</p>
@@ -1011,8 +1023,8 @@ const CLSKR={tank:'탱커',fighter:'전사',assassin:'암살자',mage:'마법사
 const LANEKR={top:'탑',jug:'정글',mid:'미드',adc:'원딜',sup:'서폿'};
 
 /* ============ STATE ============ */
-const APP_VERSION='24.0.0';
-const MODEL_VERSION='24.0.0-measured-only';
+const APP_VERSION='24.1.0';
+const MODEL_VERSION='24.1.0-lane-data-only';
 const SCHEMA_VERSION=5;
 /* 데이터 원본: 앱 셸에 번들된 stats.js는 오프라인 폴백이고, 실제로는 매일 갱신되는
    data/latest.json을 우선 사용한다. 모바일 앱으로 패키징할 때는 절대 URL로 바꾼다. */
@@ -1059,6 +1071,13 @@ const FAMILIAR_BAND=3;
    약 ±2.4점이다. 그보다 작은 차이로 매판 같은 챔을 '1순위'라 부르면, 엔진이 구분하지 못하는
    것을 순위로 말하는 셈이다. 점수와 순서는 그대로 두고 표시만 바꾼다. */
 const TIE_BAND=2;
+/* [v24.1] 라인전 우선 — 사용자가 정한 순서: 라인전에서 유리하게 시작하는 게 첫째, 팀 조합은 그 다음.
+   라인 상대가 확실할 때(🎯 지정 또는 배정 확신 LANE_SURE_CONF 이상), 후보를 먼저 라인 판정으로 나눈다:
+   유리(자료·내 기록) → 판정 없음 → 불리. 같은 칸 안에서는 총점 순. 점수는 건드리지 않는다.
+   판정은 자료가 있을 때만 생긴다 — 가이드의 같은 라인 카운터(±14)·유명 상성 표, 그리고 내가 기록한
+   라인전 결과. 다른 라인 자료(±5)는 LANE_TIER_MIN 미만이라 순서를 바꾸지 않는다. */
+const LANE_SURE_CONF=0.75;
+const LANE_TIER_MIN=6;
 /* [v23] v21.2 가 넣은 '라인 첫 판 감점(3점)'을 뺐다. 근거로 든 "그 라인 첫 판 42% vs 2~3판째 59%"는
    대부분 챔 자체가 처음인 판(22/56)에서 나온 것이고 그건 기존 첫 픽 감점이 이미 다룬다. 이 감점이
    새로 건드린 묶음 — 챔은 해봤지만 라인이 처음 — 은 385판 중 15판 7승(47%)뿐이고, 감점을 넣으면
@@ -1098,7 +1117,7 @@ let undoStack=[],redoStack=[];
 let pool={};   // stable champion id -> {comfort:0-100}
 let weights={comfort:80, tier:45, team:100, counter:100, recMode:'meta', wv:3, goal:'allround', autoAxis:true, familiarFirst:false};
 let matches=[];
-let lastCands=[], lastFamiliarBumped=null;
+let lastCands=[], lastFamiliarBumped=null, lastLaneFirstMoved=false;
 let famMap={};
 /* 개인 성과 등급. 승패는 팀 단위 결과라 표본이 작을 때 거의 노이즈다.
    "졌지만 내가 SVP"는 픽이 나에게 맞았다는 강한 증거이므로 승패와 분리해 기록한다. */
@@ -1172,8 +1191,28 @@ function foldMatch(map,m){
 function computeFam(){
   famMap={};
   matches.forEach(m=>foldMatch(famMap,m));
+  computeLaneRec();
   invalidateSelfCheck();
 }
+/* [v24.1] 내 라인전 기록. 승패는 팀 다섯이 만든 결과라 '라인전을 이겼나'를 말해 주지 않는다 —
+   앱은 그동안 사용자가 가장 중요하게 보는 것을 한 번도 기록하지 않았다. 결과를 기록할 때
+   라인전 이김/비슷/짐(laneRes 1/0/−1)을 함께 남기면, (내 챔, 라인 상대)별로 쌓는다.
+   라인 상대는 🎯 지정값, 없으면 그 판에 엔진이 확신(LANE_SURE_CONF 이상)을 갖고 배정한 상대다. */
+let laneRecMap={};
+function lanerOfMatch(m){
+  if(m.laneMark!=null)return m.laneMark;
+  return (m.lanerAuto!=null&&(m.lanerConf||0)>=LANE_SURE_CONF)?m.lanerAuto:null;
+}
+function computeLaneRec(){
+  laneRecMap={};
+  for(const m of matches){
+    if(m.pick==null||m.laneRes==null)continue;
+    const o=lanerOfMatch(m); if(o==null)continue;
+    const k=m.pick+'|'+o, r=laneRecMap[k]||(laneRecMap[k]={w:0,l:0,d:0});
+    if(m.laneRes>0)r.w++; else if(m.laneRes<0)r.l++; else r.d++;
+  }
+}
+function laneRecOf(pickId,lanerId){return laneRecMap[pickId+'|'+lanerId]||null;}
 /* [v24] 채점 재연(replayPass)이 그 판 당시의 첫 픽 판단을 끼워 넣는 자리. null 이면 지금 전적으로 판단한다. */
 let _fpGateOverride=null;
 const firstPickGateOn=()=>_fpGateOverride!=null?_fpGateOverride:!!firstPickFact();
@@ -1316,12 +1355,14 @@ function migrateMatch(m){
     lanerAuto:toStableId(m.lanerAuto),
     lanerConf:Number.isFinite(Number(m.lanerConf))?clamp(Number(m.lanerConf),0,1):0,
     perf:PERF[m.perf]?m.perf:null,kda,
-    teamIssue:m.teamIssue?1:undefined
+    teamIssue:m.teamIssue?1:undefined,
+    laneRes:(m.laneRes===1||m.laneRes===0||m.laneRes===-1)?m.laneRes:undefined   // [v24.1] 라인전 결과(이김 1 / 비슷 0 / 짐 −1)
   };
   const patch=okStr(m.patch,PATCH_RE), sourcePatch=okStr(m.sourcePatch,PATCH_RE), modelVersion=okStr(m.modelVersion,MODELVER_RE), bracket=okStr(m.bracket,BRACKET_RE);
   if(patch)out.patch=patch; if(sourcePatch)out.sourcePatch=sourcePatch; if(modelVersion)out.modelVersion=modelVersion;
   if(bracket)out.bracket=bracket;                  // [v20] 그 판을 기록할 때 앱이 쓰던 랭크 구간
   if(m.familiarFirst)out.familiarFirst=1;
+  if(m.lanePri)out.lanePri=1;                  // [v24.1] 그 판의 1순위가 '라인전 우선'으로 바뀐 것이었나
   if(m.scoreSnapshot&&typeof m.scoreSnapshot==='object'){
     const ss={};let any=false;
     for(const k of ['total','meta','team','counter','comfort','confidence']){const v=Number(m.scoreSnapshot[k]);if(Number.isFinite(v)){ss[k]=clamp(Math.round(v),0,100);any=true;}}
@@ -1354,11 +1395,12 @@ function mergeMatches(current,incoming){
   return {merged:[...byT.values()].sort((a,b)=>a.t-b.t),added};
 }
 function sanitizeWeights(raw){
-  const next={comfort:80,tier:45,team:100,counter:100,recMode:'meta',wv:3,goal:'allround',familiarFirst:false};
+  const next={comfort:80,tier:45,team:100,counter:100,recMode:'meta',wv:3,goal:'allround',familiarFirst:false,lanePriority:true};
   // [v20] 아는 키만 받는다. Object.assign 은 저장값의 "__proto__" 키를 프로토타입 교체로 실행했다.
   const src=(raw&&typeof raw==='object')?raw:{};
-  for(const k of ['comfort','tier','team','counter','recMode','wv','goal','familiarFirst','autoFam','autoAxis'])if(hasOwn(src,k))next[k]=src[k];
+  for(const k of ['comfort','tier','team','counter','recMode','wv','goal','familiarFirst','lanePriority','autoFam','autoAxis'])if(hasOwn(src,k))next[k]=src[k];
   next.familiarFirst=!!next.familiarFirst;
+  next.lanePriority=next.lanePriority!==false;          // [v24.1] 기본 켜짐 — 사용자가 정한 순서(라인전 → 조합)
   ['comfort','tier','team','counter'].forEach(k=>next[k]=clamp(Number(next[k])||0,0,120));
   if(!['meta','weighted','poolonly'].includes(next.recMode))next.recMode='meta';
   // 목표: 승률 우선(약한 라인을 줄임) vs 전 포지션 숙련(라인마다 주력을 좁힘)
@@ -2039,22 +2081,23 @@ function renderPatchCard(){
       <div class="pcn" style="margin-top:4px">점수에는 넣지 않습니다 — 방향은 노트로 알지만 크기는 통계가 쌓여야 압니다${lag?`. 통계는 아직 ${esc(META_SNAPSHOT.targetPatch)} 기준입니다`:''}.${P.source?` <a href="${esc(P.source)}" target="_blank" rel="noopener noreferrer">원문 ↗</a>`:''}</div></div>`:'';
   el.hidden=false; el.innerHTML=head+body;
 }
-let GUIDES=null, guideSlugs={};
+let GUIDES=null, guideSlugs={}, GUIDES_UPDATED=null;   // [v24.1] 수집 날짜 — 상성 자료가 얼마나 묵었는지 화면에 적는다
+const guidesDate=raw=>(raw&&typeof raw.updated==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(raw.updated))?raw.updated:null;
 const GUIDE_BASE='https://www.wildriftfire.com/guide/';
 async function loadGuides(){
   try{
     const cached=await window.storage.get('wr_guides');
-    if(cached&&cached.value){const g=sanitizeGuides(JSON.parse(cached.value));if(g){GUIDES=g;bumpEngineData();}}
+    if(cached&&cached.value){const raw=JSON.parse(cached.value), g=sanitizeGuides(raw);if(g){GUIDES=g;GUIDES_UPDATED=guidesDate(raw);bumpEngineData();}}
   }catch(e){}
   try{
     const res=await fetch('./data/guides.json',{cache:'no-cache'});
     if(!res.ok)return;
-    const g=sanitizeGuides(await res.json());
+    const raw=await res.json(), g=sanitizeGuides(raw);
     if(g){
-      GUIDES=g;
+      GUIDES=g; GUIDES_UPDATED=guidesDate(raw);
       bumpEngineData();                           // [v10] 가이드 상성이 점수를 바꾼다
       // 캐시에도 정제한 것만 둔다 — 쓰지 않는 영어 원문을 빼면 230KB 가 1/4 로 준다.
-      try{await window.storage.set('wr_guides',JSON.stringify({champions:g}));}catch(e){}
+      try{await window.storage.set('wr_guides',JSON.stringify({updated:GUIDES_UPDATED||undefined,champions:g}));}catch(e){}
       if(document.getElementById('results'))render();
     }
   }catch(e){}
@@ -2276,7 +2319,6 @@ function banSuggestions(){
       if(!Object.keys(roles).some(r=>m.lanes.includes(r)))continue; // 라인이 겹칠 때만
       const pd=(PAIR[c.en]||{})[m.en]||0;
       if(pd>0){best.score+=10;best.why.push(`내 주력 ${m.kr} 카운터`);break;}
-      if(mxAdv(c.cls,m.cls)>=2){best.score+=5;best.why.push(`내 주력 ${m.kr} 상성 우위`);break;}
     }
     out.push({c,role:best.role,s:best.s,score:best.score,why:best.why});
   }
@@ -2395,6 +2437,7 @@ function score(cand){
 
   // ---- counter ----
   let counter=0; let laneSum=0; const cNotes=[]; let laner=null; let lanerFit=0, lanerConf=0, lanerEvidence=null;
+  let laneData=0, laneTier=0, laneMine=null;
   if(state.enemy.length){
     /* [v9] 상대 라이너는 적 전체를 5라인에 한 번에 배정해서 정한다.
        한 명씩 '이 라인이 주 라인인가'를 묻던 예전 방식은 실사용 146판 중
@@ -2407,102 +2450,41 @@ function score(cand){
     lanerConf=opp.conf;
     laner=opp.conf>0?opp.c:null;
     if(laner){
-      const laneK=kitOf(laner); let a=mxAdv(cand.cls,laner.cls)*7; let lReach='';
-      /* [v24] 추정 항목이 하나라도 '작동했는지'를 따로 센다. v21.2 는 합(laneSum 변화)으로 판단해서
-         클래스 −14 와 사거리 +14 처럼 서로 상쇄되면 '자료 없음'이라고 적었다 — 같은 카드에
-         '사거리 열세로 견제 손해' 같은 추정 문장이 함께 찍혔다(398판 중 73장). */
-      let laneEst=a!==0;
-      const lGuidePos=[], lGuideNeg=[];
-      /* [v8.4] 가이드가 명시한 상성이 있으면 그것을 우선한다.
-         클래스 매트릭스는 추정이라 '전사 < 메이지' 같은 규칙이 이렐리아·야스오처럼
-         파고드는 전사에겐 정반대로 작동한다. 실제 카운터 데이터로 덮어쓴다. */
+      /* [v24.1] 라인 상성은 '자료'만 쓴다 — 가이드가 명시한 카운터와 유명 상성 표.
+         v6~v24 는 자료가 없는 쌍을 클래스 표·사거리·특성으로 추정해 점수에 넣었다(±16). 그 추정을 쟀다:
+           · 가이드 카운터 420쌍(전문가가 'Y 가 X 를 이긴다'고 적은 쌍)에서 추정이 Y 편을 든 건 58% —
+             아무 쌍이나 골라도 56% 가 '유리'로 나온다. 둘 중 맞는 쪽을 고른 비율은 52%(183 대 169).
+           · 같은 420쌍으로 학습시킨 모델도 처음 보는 챔에서는 50~56% — 클래스·사거리·태그로는
+             라인 상성을 맞힐 수 없다.
+           · 내 398판: 추정 '유리' 51%(87판) · '비슷' 47%(53판) · '불리' 44%(16판), p=0.62.
+         발단은 미드 사일러스 상대 오리아나 1순위 — 사일러스 자료가 하나도 없는데 '메이지 > 전사 +7,
+         원거리 > 근접 +5'로 '상성 우위'를 만들어 냈다. 모르는 건 0점이고, 모른다고 적는다.
+         추정을 빼도 자기 채점은 그대로다(총점 순위 일치도 0.5562 → 0.5546, 오차 ±0.03). */
       const gm=guideMatchup(cand,laner);
-      if(gm.v){a+=gm.v;(gm.v>0?lGuidePos:lGuideNeg).push(gm.note);}
-      /* 상대의 카운터 목록을 알고 있는데 내가 거기 없다면, 클래스 추정만으로 준
-         우위는 근거가 약하다(예: '암살자>메이지 +14'가 탈론을 실제 카운터인
-         이렐리아보다 높게 만들었다). 실데이터가 있을 때만 추측을 절반으로 줄인다.
-         불리 판정은 그대로 둔다 — 약한 건 여전히 약하다. */
-      if(a>0&&gm.v<=0&&guideOf(laner)&&(guideOf(laner).counteredBy||[]).length)
-        a=Math.round(a*0.5);
-      // [v6] 암살자↔물몸 원거리 상성은 상대의 기동·셀프피어에 따라 크게 갈린다.
-      // '암살자>메이지 +2'는 부동 메이지(신드라·직스)에만 참 — 아리(궁 3연속
-      // 이동+매혹)류는 근접 암살자를 역카운터. 도주기·CC 보유량만큼 우위 상쇄.
-      const escK=q=>Math.min(12, (q.mob||0)*4 + (q.hardcc?3:0) + (q.ptcc?4:0) + (q.disengage?3:0));
-      if(cand.cls==='assassin'&&(laner.cls==='mage'||laner.cls==='marksman')){const v=escK(laneK);a-=v;if(v)laneEst=true;}
-      else if((cand.cls==='mage'||cand.cls==='marksman')&&laner.cls==='assassin'){const v=Math.round(escK(k)*0.6);a+=v;if(v)laneEst=true;}
-      if(state.lane!=='jug'){                          // 정글은 지속 라인전이 없어 상성은 스킴/오브젝트 위주
-        if(cand.rng==='r'&&laner.rng==='m'){a+=5;laneEst=true;}       // 원거리 라인 우위
-        if(cand.rng==='m'&&laner.rng==='r'){a-=4;laneEst=true;}
-        /* [v8.1] 사거리 우열 — 와일드리프트는 라인전이 승패를 크게 좌우하고,
-           같은 원거리끼리도 사거리 차이가 주도권을 가른다. 사거리가 짧은 쪽은
-           CS·견제를 손해 보며 버텨야 한다(예: 케넨이 오리아나 상대로 겪는 상황). */
-        const rc=reachOf(cand), rl=reachOf(laner);
-        if(rc!==rl&&cand.rng==='r'&&laner.rng==='r'){
-          const gap=rc-rl;                              // +면 내가 길다
-          a+=gap*6; laneEst=true;
-          if(gap<0)lReach='사거리 열세로 견제 손해';
-          else lReach='사거리 우위로 안전 견제';
-        }
-      }                                                 // 정글은 사거리·원거리 항목 자체가 없다
-                                                        // (감쇠는 laneMatchupScale 이 일괄 적용)
-      laneSum+=a;
-      const lPos=[...lGuidePos], lNeg=[...lGuideNeg];
       const pd=((PAIR[cand.en]||{})[laner.en]!=null)?PAIR[cand.en][laner.en]:-(((PAIR[laner.en]||{})[cand.en])||0);
-      if(pd){laneSum+=pd;(pd>0?lPos:lNeg).push('유명 상성 '+(pd>0?'우위':'열세'));}
-      if(lReach)(lReach.includes('열세')?lNeg:lPos).push(lReach);
-      if(a>=6)lPos.push('상성 우위');
-      else if(a<=-6)lNeg.push('상성 불리');
-
-      // ── 특성 기반 라이너 매치업 (같은 클래스끼리도 갈리게) ──
-      const lAllIn  = laner.tags.includes('dive')||laner.tags.includes('engage')||laner.tags.includes('burst');
-      const lPoke   = laner.rng==='r' && (laner.tags.includes('poke')||laner.cls==='mage'||laner.cls==='marksman');
-      const lScale  = laner.tags.includes('scaling')||(laner.tags.includes('split')&&laner.cls!=='assassin'&&!laner.tags.includes('burst'));
-      let nz=0; const lnote=[];
-      if(lAllIn){ // 상대가 올인/다이브형 → 버티거나 회피하는 픽이 유리
-        if(cand.tags.includes('sustain')){nz+=6;lnote.push('지속력으로 버팀');}
-        if(cand.rng==='r'&&laner.rng==='m'&&!laneK.aoecc&&!laneK.engage){nz+=6;lnote.push('원거리로 올인 회피');}
-        if(cand.tags.includes('split')){nz+=4;lnote.push('사이드 분리');}
-        if(cand.cls==='mage'&&cand.rng==='m'){nz-=5;lnote.push('근접 물몸 위험(-)');}
-        if(cand.cls==='enchanter'){nz-=3;}
-      }
-      if(lPoke){ // 상대가 포킹/원거리형 → 파고드는 픽이 유리
-        if(cand.rng==='m'&&k.curve==='late'){laneSum-=5;laneEst=true;lNeg.push('초반 포킹에 고통');} // 근접 후반형은 포킹 라인전이 지옥(카사딘 등)
-        /* [v6] 기동성 2 이상(아리류)은 파고들어도 못 잡음 — 보너스 대신 감점.
-           [v8.4] 접근 자체가 어려운 경우도 구분한다. 근접 챔이 장거리 견제형을
-           상대할 땐 '들어가면 이긴다'가 아니라 '들어가는 게 문제'다. */
-        if(cand.tags.includes('dive')||cand.tags.includes('engage')){
-          if((laneK.mob||0)>=2){nz-=3;lnote.push('상대 기동성에 접근 무효(-)');}
-          else if(cand.rng==='m'&&reachOf(laner)>=2&&(k.mob||0)<2){
-            nz+=2;lnote.push('접근만 하면 유리하나 진입이 어려움');
-          }
-          else {nz+=6;lnote.push('파고들어 응징');}
-        }
-        if(cand.tags.includes('sustain')&&!lAllIn){nz+=3;lnote.push('포킹 버팀');}
-        if(cand.rng==='m'&&!cand.tags.includes('dive')&&cand.cls!=='tank'){nz-=4;lnote.push('포킹에 취약(-)');}
-      }
-      if(lScale){ // 상대가 후반/스플릿형 → 초반에 굴리는 픽이 유리
-        if((cand.tags.includes('dive')||cand.tags.includes('engage'))&&k.curve!=='late'){nz+=5;lnote.push('초반에 굴려 격차');}
-      }
-      laneSum+=nz; if(nz||lnote.length)laneEst=true;
-      const lpAll=lnote.filter(x=>!x.includes('(-)')), lnAll=lnote.filter(x=>x.includes('(-)')).map(x=>x.replace('(-)',''));
-      if(nz>=5 && lpAll.length)lPos.push(...lpAll);
-      else if(nz<=-4 && lnAll.length)lNeg.push(...lnAll);
+      laneData=gm.v+pd;
+      laneSum+=laneData;
+      const lPos=[], lNeg=[];
+      if(gm.note)(gm.v>0?lPos:gm.v<0?lNeg:lPos).push(gm.v?gm.note:gm.note+' — 서로 카운터로 지목해 상쇄');
+      if(pd)(pd>0?lPos:lNeg).push('유명 상성 '+(pd>0?'우위':'열세'));
       /* 배정 근거가 약하면 그 사실을 문장에 그대로 적는다. 사용자가 🎯로
          고쳐줄 수 있는 유일한 단서이고, 실사용에서 지정률은 3%에 그쳤다. */
-      const lhow=state.laneMark===laner.id?'지정':(lanerConf>=0.75?'추정':'추정·불확실');
-      let lpfx='상대 '+laner.kr+'('+lhow+'): ';
-      /* [v21.1] '모름'과 '중립'을 구분한다. 가이드 상성(챔당 카운터 3개)과 유명 상성 표에 이 쌍이
-         없고 클래스·사거리·특성 추정도 모두 0이면, 라인 상성 0점은 '팽팽하다'가 아니라 '자료가
-         없다'는 뜻이다. 탱커는 클래스 표에서 전사·탱커 상대가 0이라 이 경우가 특히 많았다(말파이트
-         탑 상대가 있는 판의 67%). 점수는 그대로 두고 그 사실을 적는다. */
-      lanerEvidence=(gm.note||pd)?'data':(laneEst?'estimate':'none');
+      const laneSure=state.laneMark===laner.id||lanerConf>=LANE_SURE_CONF;
+      const lhow=state.laneMark===laner.id?'지정':(lanerConf>=LANE_SURE_CONF?'추정':'추정·불확실');
+      const lpfx='상대 '+laner.kr+'('+lhow+'): ';
+      lanerEvidence=(gm.note||pd)?'data':'none';
       if(lanerEvidence==='none')cNotes.push(lpfx+'라인 상성 자료 없음 — 0점으로 계산');
-      /* [v21.2] 가이드·유명 상성에 없는 쌍의 '우위'는 클래스·사거리·특성으로 추정한 것이다.
-         실측 336판에서 추정 '유리'(+5 이상) 49%(43/87) vs '비슷' 53% — 승패를 가르지 못했다.
-         그래서 문장 앞에 '추정'이라고 적는다. */
-      if(lanerEvidence==='estimate')lpfx='상대 '+laner.kr+'('+lhow+') <i>자료 없이 추정</i>: ';
       if(lPos.length)cNotes.push(lpfx+lPos.join(', '));
       if(lNeg.length)cNotes.push(lpfx+lNeg.join(', ')+'(-)');
+      /* [v24.1] 내가 직접 겪은 라인전 — 이 챔으로 이 상대를 만났을 때 라인전을 이겼나/졌나.
+         판수가 한두 판이라 점수에는 넣지 않는다. '라인전 우선' 정렬과 화면 표시에만 쓴다. */
+      laneMine=laneRecOf(cand.id,laner.id);
+      if(laneMine)cNotes.push(`내 라인전 기록 — ${laner.kr} 상대 ${laneMine.w}승 ${laneMine.l}패${laneMine.d?` ${laneMine.d}무`:''}`+(laneMine.l>laneMine.w?'(-)':''));
+      // 정렬용 판정: 내 기록이 있으면 그쪽, 없으면 자료. 다른 라인 자료(±5)처럼 약한 관계는 순서를 바꾸지 않는다.
+      if(laneSure){
+        const mine=laneMine?Math.sign(laneMine.w-laneMine.l):0;
+        laneTier=mine||(Math.abs(laneData)>=LANE_TIER_MIN?Math.sign(laneData):0);
+      }
     }
     // ── 팀 단위 상성 (스킬 특성 기반) ──
     const eMobile=enemyK.filter(a=>a.mob>=2).length;                 // 고기동 위협(암살자/다이버)
@@ -2612,7 +2594,7 @@ function score(cand){
   if(state.laneMark!=null&&laner)confidence+=10; else confidence+=Math.round(lanerConf*7);
   if(dataAge>3)confidence-=Math.min(20,(dataAge-3)*2);
   confidence=Math.round(clamp(confidence,25,95));
-  return {total,base,cTier,rawMeta,cWR,cPick,cBan,adjustedWR,statReliability,metaKnown,dataAge,trend,momentum,team,counter,teamAxis,counterAxis,teamNotes,cNotes,comfort,hasComfort,comfortAuto,offPool:!hasComfort,cwUsed:cw,offRole,confidence,games,firstPick,laneFirst,familiarity,cInfo,laner,lanerFit,lanerConf,lanerEvidence,axisTrust:TR};
+  return {laneData,laneTier,laneMine,total,base,cTier,rawMeta,cWR,cPick,cBan,adjustedWR,statReliability,metaKnown,dataAge,trend,momentum,team,counter,teamAxis,counterAxis,teamNotes,cNotes,comfort,hasComfort,comfortAuto,offPool:!hasComfort,cwUsed:cw,offRole,confidence,games,firstPick,laneFirst,familiarity,cInfo,laner,lanerFit,lanerConf,lanerEvidence,axisTrust:TR};
 }
 
 /* [v21.1] 1순위(점수 최고)와 TIE_BAND 안의 후보들. 손에 익은 픽 우선이 순서를 바꿨어도 점수로 잰다. */
@@ -2627,6 +2609,38 @@ function tieGroup(cands,ref){
   const rest=cands.filter(x=>x!==R&&x.c.id!==R.c.id&&tieGap(x,R)<TIE_BAND).sort((a,b)=>b.s.total-a.s.total);
   return rest.length?[R,...rest].slice(0,3):[R];
 }
+/* [v24.1] 라인 상대에 대해 무엇을 알고 있는지 — 요약 맨 위 줄. 모르면 모른다고 먼저 말한다.
+   scored: 이 라인의 후보 전원(자르기 전). 라인 상대가 확실하지 않으면 null. */
+function laneFirstInfo(scored){
+  const ref=scored.find(x=>x.s.laner&&(state.laneMark===x.s.laner.id||x.s.lanerConf>=LANE_SURE_CONF));
+  if(!ref)return null;
+  const up=scored.filter(x=>x.s.laneTier>0), down=scored.filter(x=>x.s.laneTier<0);
+  const known=scored.filter(x=>x.s.lanerEvidence==='data'||x.s.laneMine).length;
+  return {on:weights.lanePriority!==false,laner:ref.s.laner,up,down,known,total:scored.length,nodata:known===0,over:null};
+}
+function guidesAgeDays(){
+  if(!GUIDES_UPDATED)return null;
+  const d=Math.floor((Date.now()-Date.parse(GUIDES_UPDATED+'T00:00:00Z'))/86400000);
+  return Number.isFinite(d)?Math.max(0,d):null;
+}
+const GUIDES_STALE_DAYS=21;                 // 주 1회 갱신이므로 3주 넘게 그대로면 수집이 멈춘 것이다
+function guidesAgeNote(){
+  const d=guidesAgeDays(); if(d==null)return '';
+  return d>GUIDES_STALE_DAYS?` <span class="stale">상성 자료가 ${d}일째 갱신되지 않았습니다(${GUIDES_UPDATED.slice(5)} 기준)</span>`
+    :` <span>상성 자료 ${GUIDES_UPDATED.slice(5)} 기준</span>`;
+}
+function laneLine(info){
+  if(!info)return '';
+  const L=esc(info.laner.kr), nm=a=>a.slice(0,4).map(x=>`<b>${esc(x.c.kr)}</b>`).join(' · ')+(a.length>4?` 외 ${a.length-4}`:'');
+  if(info.nodata)
+    return `⚠ <b>${L}</b> 상대 라인 상성 자료가 없습니다 — 이 순서는 <b>라인전을 반영하지 못했습니다</b>(숙련·메타·조합만). 직접 겪은 결과를 기록하면 다음부터 반영됩니다.${guidesAgeNote()}`;
+  const parts=[];
+  if(info.up.length)parts.push(`유리 ${nm(info.up)}`);
+  if(info.down.length)parts.push(`불리 ${nm(info.down)}`);
+  const rest=info.total-info.up.length-info.down.length;
+  const head=info.on?`<b>라인전 우선</b> · 상대 ${L}`:`상대 ${L} 라인 자료 <span>(라인전 우선 꺼짐 — 점수순)</span>`;
+  return `${head} — ${parts.length?parts.join(' / '):'순서를 바꿀 만큼 뚜렷한 자료는 없음'} <span>· 나머지 ${rest}명은 자료 없음${info.on&&info.over?` · 점수 1위 ${esc(info.over.c.kr)} 대신 올림`:''}</span>${guidesAgeNote()}`;
+}
 /* [v21.1] 점수와 별개로 '상성만 보면 누가 유리한가'. 상성 축(라인 상대 + 적 조합 대응)만으로
    고른다. 이 축의 순위 일치도는 다른 축처럼 0.5와 구분되지 않으므로 추천이 아니라 참고 줄이다. */
 function counterLine(cands,primary){
@@ -2635,8 +2649,7 @@ function counterLine(cands,primary){
   const best=cands.filter(x=>x.s.counterAxis===mx);
   if(best.length===cands.length)return '';          // [v24] 전원 같은 상성 값이면 '가장 유리'한 챔은 없다
   const p=primary.s, opp=p.laner?esc(p.laner.kr):null;
-  const nodata=opp&&p.lanerEvidence==='none'?` · 1순위의 상대 ${opp} 상성은 <b>자료 없음</b>(0점 처리)`
-    :opp&&p.lanerEvidence==='estimate'?` · 1순위의 상대 ${opp} 상성은 <b>자료 없이 추정</b>한 값`:'';
+  const nodata=opp&&p.lanerEvidence==='none'?` · 1순위의 상대 ${opp} 라인 상성은 <b>자료 없음</b>(0점 처리)`:'';
   if(best.some(x=>x.c.id===primary.c.id))
     return `상성만 봐도 <b>${esc(subP(primary.c.kr))}</b> 가장 유리 (상성 ${Math.round(mx)}${best.length>1?` · ${best.length}명 공동`:''})${nodata}`;
   return `상성만 보면 <b>${best.slice(0,2).map(x=>esc(x.c.kr)).join(' · ')}</b> (상성 ${Math.round(mx)} vs 1순위 ${Math.round(p.counterAxis)})${nodata} <span>— 참고용, 점수에는 이미 반영돼 있습니다</span>`;
@@ -2791,7 +2804,7 @@ function replayPass(useTrust){
         }
         const s=score(c);
         out.push({m,won:!!m.won,asOf:hist?hist.how:'today',laner:s.laner,lanerConf:s.lanerConf,total:s.total,base:s.base,tier:s.cTier,
-          team:s.teamAxis,counter:s.counterAxis,fp:s.familiarity,
+          team:s.teamAxis,counter:s.counterAxis,fp:s.familiarity,laneData:s.laneData,
           hasAlly:state.ally.length>0,hasEnemy:state.enemy.length>0});
       }
       if(c){const k=(acc[m.pick]&&acc[m.pick].n)||0, b=k===0?FP:k<3?EA:null; if(b){b.n++;if(m.won)b.w++;}}
@@ -3110,11 +3123,21 @@ function render(){
     mode==='poolonly' ? '기준: <b>내 챔폭만</b>' :
                         '기준: <b>숙련 가중</b> · 내 주력 우대';
   const picked=new Set([...state.ally,...state.enemy,...state.bans]);
-  const cands=DB.filter(c=>lanesOf(c).includes(state.lane)&&!picked.has(c.id))
+  const byTotal=(x,y)=>y.s.total-x.s.total||y.s.confidence-x.s.confidence||y.s.cWR-x.s.cWR;
+  const scored=DB.filter(c=>lanesOf(c).includes(state.lane)&&!picked.has(c.id))
     .filter(c=>mode!=='poolonly' || (pool[c.id]&&pool[c.id].comfort>0))
     .map(c=>({c,s:score(c)}))
-    .sort((x,y)=>y.s.total-x.s.total||y.s.confidence-x.s.confidence||y.s.cWR-x.s.cWR)
-    .slice(0,8);
+    .sort(byTotal);
+  /* [v24.1] 라인전 우선 — LANE_SURE_CONF 주석 참고. 8명으로 자르기 전에 정렬해야 점수는 낮아도
+     라인 자료상 유리한 챔이 목록에 들어온다. */
+  const laneInfo=laneFirstInfo(scored);
+  lastLaneFirstMoved=false;
+  if(laneInfo&&laneInfo.on){
+    const plainTop=scored[0];
+    scored.sort((x,y)=>(y.s.laneTier-x.s.laneTier)||byTotal(x,y));
+    if(scored[0]!==plainTop){laneInfo.over=plainTop;lastLaneFirstMoved=true;}
+  }
+  const cands=scored.slice(0,8);
   /* [v18] '손에 익은 픽 우선' — 기본 꺼짐, 사용자가 켤 때만 동작한다.
    *
    * 실사용 271판에서 1순위 그대로 50%(234판) vs 이탈 80%(15판, p=0.022) 이고,
@@ -3134,7 +3157,7 @@ function render(){
   if(weights.familiarFirst&&cands.length>1){
     const best=cands[0];
     const top=best.s.total;
-    const band=cands.filter(x=>top-x.s.total<=FAMILIAR_BAND);
+    const band=cands.filter(x=>top-x.s.total<=FAMILIAR_BAND&&x.s.laneTier===best.s.laneTier);   // [v24.1] 라인 판정 칸은 넘지 않는다
     if(band.length>1){
       /* [v20] '손에 익은' 은 이 라인에서다. 전체 판수로 정렬하던 v18 은 미드 18판·서폿 8판
          3승인 갈리오를 서폿 9판 6승인 소나 위로 올렸다 — 엔진 자신의 라인 분리 원칙
@@ -3155,13 +3178,15 @@ function render(){
     const safe=[...cands].sort((a,b)=>b.s.confidence-a.s.confidence||b.s.total-a.s.total)[0];
     const alternates=[];
     if(safe.c.id!==primary.c.id)alternates.push(`근거가 가장 많은 후보 <b>${esc(safe.c.kr)}</b>`);
-    const tie=tieGroup(cands,primary);
+    const tie=tieGroup(cands.filter(x=>x.s.laneTier===primary.s.laneTier),primary);   // [v24.1] 같은 라인 판정 칸 안에서만 동률
     const extra=[];
     if(tie.length>1){const ts=tie.map(x=>x.s.total);
       extra.push(`<div class="tieline"><b>사실상 동률</b> — ${tie.map(x=>`<b>${esc(x.c.kr)}</b>`).join(' · ')} <span>(지금 픽과 ${TIE_BAND}점 안 · 최대 ${(Math.round((Math.max(...ts)-Math.min(...ts))*10)/10).toFixed(1)}점 차 — 엔진이 구분하지 못합니다. 손에 맞는 쪽을 고르세요)</span></div>`);}
     if(!state.ally.length&&!state.enemy.length)extra.push(`<div class="tieline">아직 픽 정보 없음 — <b>숙련·메타만으로</b> 정렬했습니다. 이 두 값은 패치 동안 거의 안 바뀌어 첫 화면은 매번 같습니다. 아군·상대가 잡히면 다시 보세요.</div>`);
     const fa=familiarAlt(cands,primary);
     if(fa)extra.push(`<div class="tieline">${fa}</div>`);
+    const ll=laneLine(laneInfo);
+    if(ll)extra.unshift(`<div class="laneline${laneInfo.nodata?' warn':''}">${ll}</div>`);
     const cl=counterLine(cands,primary);
     if(cl)extra.push(`<div class="counterline">${cl}</div>`);
     summary.className='decision-summary';
@@ -3170,7 +3195,7 @@ function render(){
   renderLogBar();
   const box=document.getElementById('results');
   if(!cands.length){box.innerHTML=`<div class="empty">이 라인에 등록된 챔피언이 없습니다.<br>설정에서 챔폭을 추가하거나 <b>메타 중심</b> 모드로 바꿔주세요.</div>`;return;}
-  const tieRef=cands[0], tieIds=new Set(tieGroup(cands,tieRef).map(x=>x.c.id));
+  const tieRef=cands[0], tieIds=new Set(tieGroup(cands.filter(x=>x.s.laneTier===tieRef.s.laneTier),tieRef).map(x=>x.c.id));
   box.innerHTML=cands.map((o,i)=>{
     const c=o.c,s=o.s;
     const notes=[...s.teamNotes,...s.cNotes];
@@ -3221,6 +3246,8 @@ function render(){
     }
     /* [v9.1] 첫 픽 배지에 '왜 지금은 미루는 게 나은지'를 붙인다. 감점이 붙는데
        이유가 안 보이면 사용자는 엔진이 고장났다고 느낀다. */
+    if(s.laneTier>0)badge+=`<span class="bd-type laneup" title="${s.laneMine?'내 라인전 기록':'가이드·유명 상성 자료'} 기준. 추정이 아닙니다.">라인 유리${s.laneMine?' · 내 기록':''}</span>`;
+    else if(s.laneTier<0)badge+=`<span class="bd-type lanedn" title="${s.laneMine?'내 라인전 기록':'가이드·유명 상성 자료'} 기준. 추정이 아닙니다.">라인 불리${s.laneMine?' · 내 기록':''}</span>`;
     if(s.laneFirst)badge+=`<span class="bd-first" title="이 챔은 ${s.games}판 해봤지만 ${LANEKR[state.lane]}에서는 처음입니다.${laneFirstSentence('lane')} 점수에는 넣지 않았습니다.">${LANEKR[state.lane]} 첫 판</span>`;
     else if(s.firstPick){
       const fpf=firstPickFact();
@@ -3241,7 +3268,7 @@ function render(){
     const showSuk = s.cwUsed>0;
     const bd=(showSuk?`숙${Math.round(s.base)} `:'')+`승${Math.round(s.cTier)}`
       +(state.ally.length?` 팀${Math.round(s.teamAxis)}`:'')+(state.enemy.length?` 카${Math.round(s.counterAxis)}`:'');
-    return `<article class="rec ${i===0?'top1'+(familiarBumped?' bumped':''):''} ${mode==='weighted'&&owned&&s.offPool?'offpool':''}">
+    return `<article class="rec ${i===0?'top1'+(familiarBumped?' bumped':'')+(!familiarBumped&&lastLaneFirstMoved?' lanefirst':''):''} ${mode==='weighted'&&owned&&s.offPool?'offpool':''}">
       <div class="rk">${i+1}</div>
       <div class="rmid">
         <div class="rname">${c.kr}${badge}</div>
@@ -3392,6 +3419,9 @@ function renderCfg(){
         <button aria-pressed="${m==='poolonly'}" class="${m==='poolonly'?'on':''}" onclick="setMode('poolonly')">내 챔폭만</button>
       </div>
       <div class="poolnote" style="margin-top:7px"><b>메타 중심</b>: 역할 통계·팀 조합·상성을 계산합니다. <b>숙련 가중</b>: 아래 숙련도를 함께 반영합니다. <b>내 챔폭만</b>: 숙련도 0 초과인 챔피언만 비교합니다.</div>
+      <label class="ffrow"><input type="checkbox" ${weights.lanePriority!==false?'checked':''} onchange="setLanePriority(this.checked)">
+        <span><b>라인전 우선</b> <span class="ffnote">— 라인 상대가 확실하면, 자료상 유리한 챔을 먼저·불리한 챔을 뒤로(같은 칸 안은 점수순)</span></span></label>
+      <div class="poolnote ffwarn">${lanePriorityNote()}</div>
       <label class="ffrow"><input type="checkbox" ${weights.familiarFirst?'checked':''} onchange="setFamiliarFirst(this.checked)">
         <span><b>손에 익은 픽 우선</b> <span class="ffnote">— 점수 차이가 ${FAMILIAR_BAND}점 이내면 더 많이 해본 챔을 위로</span></span></label>
       <div class="poolnote ffwarn">이건 <b>근거가 확실해서 넣은 기능이 아닙니다.</b> 추천을 벗어난 판의 성적은 <b>벗어나기로 고른 판</b>이라 편향이 크고, 숙련 가중치를 올리는 설계는 채점 재연에서 오차 안이었습니다. ${ffAxisLine()}그래서 <b>점수는 건드리지 않고 순서만</b> 바꾸며, 기본은 꺼둡니다. 지금 내 전적의 수치는 분석 탭의 <b>추천대로 골랐을 때</b>·<b>축별 성적표</b>(숙련)에 있습니다.</div>
@@ -3437,6 +3467,27 @@ function renderCfg(){
 }
 function setMode(m){weights.recMode=m;renderCfg();render();}
 function setFamiliarFirst(v){weights.familiarFirst=!!v;saveStore();renderCfg();render();}
+function setLanePriority(v){weights.lanePriority=!!v;saveStore();renderCfg();render();toast(v?'라인전 우선 켬':'라인전 우선 끔 — 점수순');}
+/* [v24.1] '라인전 우선'은 사용자가 정한 순서다. 그 순서가 내 전적에서 이득이었는지는 따로 재서 그대로 적는다.
+   자료(가이드·유명 상성)상 유리/불리였던 판의 승률, 그리고 기록해 둔 라인전 결과별 승률. */
+function laneDataFact(){
+  const rows=replayPass(false).filter(r=>r.lanerConf>=LANE_SURE_CONF||r.m.laneMark!=null);
+  const g=f=>{const a=rows.filter(f);return {n:a.length,w:a.filter(r=>r.won).length};};
+  const up=g(r=>r.laneData>=LANE_TIER_MIN), dn=g(r=>r.laneData<=-LANE_TIER_MIN);
+  return {up,dn,p:(up.n&&dn.n)?propDiffP(up.w,up.n,dn.w,dn.n):null};
+}
+function lanePriorityNote(){
+  try{
+    const f=laneDataFact(), pc=x=>Math.round(x.w/x.n*100);
+    const head='라인전을 먼저 보는 건 <b>사용자가 정한 순서</b>라 기본으로 켭니다. 점수는 건드리지 않고 순서만 바꿉니다. 판정은 <b>자료가 있는 쌍에만</b> 생깁니다(가이드 카운터·유명 상성·내 라인전 기록) — 자료 없는 상성을 추정하던 방식은 전문가 카운터 420쌍에서 동전던지기(52%)로 나와 뺐습니다.';
+    if(f.up.n<MIN_BUCKET||f.dn.n<MIN_BUCKET)
+      return head+` 내 전적에서 자료상 유리했던 판은 ${f.up.n}판${f.up.n?`(${pc(f.up)}%)`:''}, 불리했던 판은 ${f.dn.n}판${f.dn.n?`(${pc(f.dn)}%)`:''}으로, 아직 비교할 만큼 쌓이지 않았습니다.`;
+    const sig=f.p!=null&&f.p<=SIG_P;
+    return head+` 내 전적: 자료상 유리했던 판 <b>${pc(f.up)}%</b>(${f.up.n}판) vs 불리했던 판 <b>${pc(f.dn)}%</b>(${f.dn.n}판), 우연일 확률 ${fmtP(f.p)} — `
+      +(sig?(pc(f.up)>pc(f.dn)?'자료상 유리한 픽이 실제로 더 이겼습니다.':'<b>자료상 불리한 픽이 오히려 더 이겼습니다.</b> 이 순서가 손해일 수 있습니다.')
+           :'자료상 유리한 픽이 더 이긴다는 것은 <b>아직 확인되지 않았습니다</b>. 라인전 결과를 기록하면 직접 잴 수 있습니다.');
+  }catch(e){return '';}
+}
 function setAutoAxis(on){
   weights.autoAxis=!!on; invalidateSelfCheck(); saveStore(); renderCfg(); render();
   if(logTab==='ana'&&document.getElementById('logScrim').classList.contains('on'))renderAnalysis();
@@ -3526,6 +3577,26 @@ function setKDA(raw){
   if(!gradingMatch())return;
   patchGraded(x=>{x.kda=parseKDA(raw);});
 }
+const LANE_RES=[[1,'이김','라인전을 이기고 시작했다'],[0,'비슷','라인전은 비등했다'],[-1,'짐','라인전을 지고 시작했다']];
+function setLaneRes(v){
+  const m=gradingMatch(); if(!m){toast('먼저 승/패를 기록해줘');return;}
+  const next=(m.laneRes===v)?undefined:v;
+  patchGraded(x=>{if(next===undefined)delete x.laneRes;else x.laneRes=next;});
+  announce(next===undefined?'라인전 결과 해제':'라인전 '+LANE_RES.find(r=>r[0]===v)[1]+' 기록됨');
+}
+function setMatchLaner(v){
+  const m=gradingMatch(); if(!m)return;
+  const id=v===''?null:+v;
+  if(id!=null&&!(m.enemy||[]).includes(id))return;
+  patchGraded(x=>{x.laneMark=id;});
+  announce(id!=null?`라인 상대 ${champName(id)}로 지정`:'라인 상대 지정 해제');
+}
+/* 지난 판의 성과·라인전 결과를 고친다(기록 탭의 ✎). */
+function editMatch(t){
+  const i=matches.findIndex(m=>m.t===t); if(i<0)return;
+  closeLog(); openPerfRow(i);
+  const row=document.getElementById('perfRow'); if(row&&row.scrollIntoView)row.scrollIntoView({block:'center'});
+}
 function toggleTeamIssue(){
   const m=gradingMatch(); if(!m){toast('먼저 승/패를 기록해줘');return;}
   const next=!m.teamIssue;
@@ -3538,6 +3609,21 @@ function paintPerf(){
   box.innerHTML=Object.entries(PERF).map(([k,p])=>
     `<button class="${cur===k?'on':''}" aria-pressed="${cur===k}" title="${p.tip}"
       onclick="setPerf('${k}')">${p.kr}</button>`).join('');
+  const lb=document.getElementById('laneResBtns');
+  if(lb){
+    const cur2=m?m.laneRes:undefined, o=m?lanerOfMatch(m):null;
+    lb.innerHTML=LANE_RES.map(([v,kr,tip])=>`<button class="${cur2===v?'on':''}" aria-pressed="${cur2===v}" title="${tip}" onclick="setLaneRes(${v})">${kr}</button>`).join('');
+    const ll=document.getElementById('laneResLabel');
+    if(ll)ll.textContent='라인전';
+    /* 라인 상대를 고칠 수 있게 한다. 기록 당시 🎯 지정률은 3%였고, 배정이 불확실했던 판은
+       상대를 모르면 (내 챔, 상대)별 기록에 쌓을 수 없다. 그 판에 입력한 상대 중에서 고른다. */
+    const sel=document.getElementById('laneOppSel');
+    if(sel){
+      const en=m?(m.enemy||[]).filter(id=>byId[id]):[];
+      sel.hidden=!en.length;
+      sel.innerHTML=`<option value="">${o!=null?'상대':'상대 선택'}</option>`+en.map(id=>`<option value="${id}"${o===id?' selected':''}>vs ${esc(byId[id].kr)}</option>`).join('');
+    }
+  }
   const b=document.getElementById('teamIssueBtn');
   if(b){const ti=!!(m&&m.teamIssue);b.classList.toggle('on',ti);b.setAttribute('aria-pressed',String(ti));}
 }
@@ -3562,7 +3648,7 @@ function logMatch(won){
     top3:lastCands.slice(0,3).map(o=>o.c.id),
     /* [v18] 이 판의 top3 가 '손에 익은 픽 우선'으로 재정렬된 것인지. 안 남기면
        v17 순응도 분석("1순위를 따랐나")에서 1순위의 뜻이 말없이 바뀐다. */
-    bracket:appliedBracket,familiarFirst:lastFamiliarBumped?1:undefined,scoreSnapshot:chosen?{total:Math.round(chosen.s.total),meta:Math.round(chosen.s.cTier),team:Math.round(chosen.s.teamAxis),counter:Math.round(chosen.s.counterAxis),comfort:Math.round(chosen.s.base),confidence:chosen.s.confidence}:null,won:!!won,
+    bracket:appliedBracket,familiarFirst:lastFamiliarBumped?1:undefined,lanePri:lastLaneFirstMoved?1:undefined,scoreSnapshot:chosen?{total:Math.round(chosen.s.total),meta:Math.round(chosen.s.cTier),team:Math.round(chosen.s.teamAxis),counter:Math.round(chosen.s.counterAxis),comfort:Math.round(chosen.s.base),confidence:chosen.s.confidence}:null,won:!!won,
     /* 라인 상대는 지정값이 없으면 엔진이 배정한 상대를 남긴다. 나중에 "상성 판정이
        맞았나"를 되짚으려면 그때 무엇을 상대로 보고 계산했는지가 기록돼 있어야 한다. */
     lanerAuto:(()=>{const o=laneOpponent(currentAssign(),state.lane);return o.c?o.c.id:null;})(),
@@ -3731,6 +3817,13 @@ function analysisModel(){
   M.forEach(m=>{const c=seen[m.pick]||0;const b=c===0?exp.first:c<3?exp.early:exp.known;
     b.n++;if(m.won)b.w++;seen[m.pick]=c+1;});
   out.exp=exp;
+  /* [v24.1] 라인전 결과 → 승패. '라인전이 첫째'라는 사용자의 순서를 내 전적으로 직접 잰다. */
+  {
+    const g=v=>{const a=M.filter(m=>m.laneRes===v);return {n:a.length,w:a.filter(m=>m.won).length};};
+    const win=g(1), even=g(0), lose=g(-1);
+    out.laneRes={win,even,lose,n:win.n+even.n+lose.n,
+      p:(win.n>=MIN_BUCKET&&lose.n>=MIN_BUCKET)?propDiffP(win.w,win.n,lose.w,lose.n):null};
+  }
   /* [v24] '주력을 좁히면 숙련이 쌓여 오른다'를 여러 곳에서 사실처럼 말했다. 잴 수 있는 형태는
      '그 챔 4판째 이상이 2~3판째보다 이기는가'다 — 398판에서 52%(271판) vs 62%(71판), p=0.15 로
      오히려 반대 방향이었다. 이 값이 유의하게 위일 때만 그 조언을 한다. */
@@ -3880,7 +3973,7 @@ function analysisModel(){
         /* [v18] '손에 익은 픽 우선'이 켜진 판은 top3[0] 이 최고점이 아니라
            재정렬된 픽이다. 섞여 있으면 '1순위를 따랐나'의 뜻이 판마다 달라지므로
            그 판수를 세어 카드에 밝힌다. */
-        reranked:T.filter(m=>m.familiarFirst).length,
+        reranked:T.filter(m=>m.familiarFirst||m.lanePri).length,
         top1:{n:top1.length,w:w(top1)},
         devi:{n:devi.length,w:w(devi)},
         inTop3:(()=>{const g=devi.filter(m=>m.top3.includes(m.pick));return {n:g.length,w:w(g)};})(),
@@ -4421,7 +4514,7 @@ function renderAnalysis(){
     return `<div class="dx${solid&&deviBetter?' warnbox':''}">
       <div class="dxh"><span class="dxt">추천대로 골랐을 때</span>
         <span class="dxn">top3 기록된 ${A.top1.n+A.devi.n}판</span></div>
-      ${A.reranked?`<div class="dxs" style="margin-top:0">그중 <b>${A.reranked}판</b>은 '손에 익은 픽 우선'이 켜진 상태라, 그 판의 1순위는 최고점이 아니라 <b>재정렬된 픽</b>입니다 — 두 종류가 섞여 있습니다.</div>`:''}
+      ${A.reranked?`<div class="dxs" style="margin-top:0">그중 <b>${A.reranked}판</b>은 '손에 익은 픽 우선'이나 '라인전 우선'이 순서를 바꾼 판이라, 그 판의 1순위는 최고점이 아니라 <b>재정렬된 픽</b>입니다 — 두 종류가 섞여 있습니다.</div>`:''}
       ${barRow('1순위 그대로',A.top1.w,A.top1.n)}
       ${barRow('다른 챔 선택',A.devi.w,A.devi.n)}
       <div class="dxs">${solid
@@ -4626,13 +4719,25 @@ function renderAnalysis(){
     :`<div class="dx"><div class="dxh"><span class="dxt">내 개인 성과</span><span class="dxn">미기록</span></div>
       <div class="dxs">결과를 기록할 때 <b>MVP·SVP</b>를 같이 눌러두면, 트롤 만나서 진 판이 챔피언 평가를 깎지 않습니다.</div></div>`;
 
+  const laneResCard=`<div class="dx">
+    <div class="dxh"><span class="dxt">라인전 결과별 승률</span><span class="dxn">${a.laneRes&&a.laneRes.n?`기록한 ${a.laneRes.n}판`:'미기록'}</span></div>
+    ${a.laneRes&&a.laneRes.n
+      ? barRow('라인전 이김',a.laneRes.win.w,a.laneRes.win.n)+barRow('비슷',a.laneRes.even.w,a.laneRes.even.n)+barRow('라인전 짐',a.laneRes.lose.w,a.laneRes.lose.n)
+        +`<div class="dxs">${a.laneRes.p==null
+          ? `이긴 판·진 판이 각각 ${MIN_BUCKET}판 이상 쌓이면 '라인전을 이기면 게임도 이기는가'를 판정합니다.`
+          : (a.laneRes.p<=SIG_P
+            ? `라인전을 이긴 판과 진 판의 승률 차이는 우연으로 보기 어렵습니다 (우연일 확률 ${fmtP(a.laneRes.p)}).`
+            : `라인전을 이긴 판과 진 판의 승률 차이는 아직 우연 범위입니다 (우연일 확률 ${fmtP(a.laneRes.p)}).`)}</div>`
+      : `<div class="dxs">결과를 기록할 때 <b>라인전 이김/비슷/짐</b>을 함께 눌러두세요. 지난 판은 기록 탭의 ✎ 로 고칠 수 있습니다. (내 챔, 라인 상대)별로 쌓여 <b>라인전 우선</b> 정렬에 쓰이고, 라인전을 이기면 게임도 이기는지를 내 전적으로 잽니다.</div>`}
+    </div>`;
+
   const champCard=a.champs.length?`<div class="dx">
     <div class="dxh"><span class="dxt">주요 챔피언</span><span class="dxn">3판 이상</span></div>
     ${a.champs.slice(0,10).map(c=>barRow(champName(c.id),c.w,c.n)).join('')}
     ${a.oneOff.length?`<div class="dxs">그 외 <b>${a.oneOff.length}종</b>을 한 판씩만 사용했습니다.</div>`:''}
     </div>`:'';
 
-  body.innerHTML=verdict+diagCard+insights+adhereCard+spark+growCard+calibCard+axisCard+oppCard+inputCard+expCard+laneCard+duoCard+tiCard+dailyCard+perfCard+champCard;
+  body.innerHTML=verdict+diagCard+insights+adhereCard+spark+growCard+calibCard+axisCard+oppCard+inputCard+laneResCard+expCard+laneCard+duoCard+tiCard+dailyCard+perfCard+champCard;
 }
 let logTab='rec';
 function setLogTab(t){
@@ -4692,9 +4797,12 @@ function renderLogRecords(){
     const cl=clsOf(m);
     const pf=PERF[m.perf]?` <span style="color:var(--gold-soft);font-size:11px">${PERF[m.perf].kr}</span>`:'';
     const kd=m.kda?` · ${m.kda.k}/${m.kda.d}/${m.kda.a}`:'';
+    const lo=lanerOfMatch(m);
+    const lr=m.laneRes!=null?` · <span style="color:${m.laneRes>0?'#8be0b0':m.laneRes<0?'#f0a0a0':'var(--dim)'}">라인전 ${m.laneRes>0?'이김':m.laneRes<0?'짐':'비슷'}${lo!=null&&byId[lo]?`(vs ${esc(byId[lo].kr)})`:''}</span>`:'';
     return `<div class="mrow"><span class="res ${m.won?'win':'loss'}">${m.won?'승':'패'}</span>`
       +`<span class="info"><div class="l1">${LANEKR[m.lane]} · <b>${champName(m.pick)}</b>${pf}${cl==='f'?' <span style="color:var(--cyan);font-size:11px">★추천</span>':cl==='t3'?' <span style="color:var(--dim);font-size:11px">☆톱3</span>':''}</div>`
-      +`<div class="l2">${md}${kd} · vs ${m.enemy.length?m.enemy.map(champName).join(', '):'(상대 미입력)'}</div></span>`
+      +`<div class="l2">${md}${kd}${lr} · vs ${m.enemy.length?m.enemy.map(champName).join(', '):'(상대 미입력)'}</div></span>`
+      +`<button class="del" onclick="editMatch(${m.t})" aria-label="${champName(m.pick)} ${md} 성과·라인전 결과 고치기" title="성과·라인전 결과 고치기">✎</button>`
       +`<button class="del" onclick="delMatch(${m.t})" aria-label="${champName(m.pick)} ${md} 기록 삭제">✕</button></div>`;
   }).join('');
   body.innerHTML=
