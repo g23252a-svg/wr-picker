@@ -84,7 +84,7 @@ const ids=[...html.matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]).filter(id=>!id.incl
 assert.equal(new Set(ids).size,ids.length,'duplicate static HTML id');
 assert.ok(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1/i.test(html),'viewport disables zoom');
 assert.ok(html.includes('aria-live="polite"'));
-assert.ok(html.includes("const APP_VERSION='24.1.0'"));
+assert.ok(html.includes("const APP_VERSION='24.2.0'"));
 assert.ok(html.includes('function reliabilityOf(pick)'));
 assert.ok(html.includes('function trendOf(c'));
 assert.ok(html.includes('async function refreshStats()'),'runtime stat refresh missing');
@@ -969,7 +969,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   const ffSrc=html.slice(html.indexOf('let familiarBumped=null;'),html.indexOf('lastCands=cands;'));
   assert.ok(ffSrc.includes('weights.familiarFirst'),'v18: re-rank block not extractable');
   const runFF=new Function('weights','cands','FAMILIAR_BAND','playCount','famMap','state',
-    ffSrc+'\nreturn {order:cands.map(x=>x.c.id),totals:cands.map(x=>x.s.total),familiarBumped};');
+    'const sameTier=()=>true;\n'+ffSrc+'\nreturn {order:cands.map(x=>x.c.id),totals:cands.map(x=>x.s.total),familiarBumped};');
   // [v20] 이 라인 판수(ln)가 먼저, 같으면 전체 판수(n)
   const mk=(id,total,n,ln=0)=>({c:{id,kr:id},s:{total},n,ln});
   const run=(on,list)=>{
@@ -1050,7 +1050,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
      달라진다. 남기고, 섞인 판수를 카드에서 밝혀야 한다. */
   assert.ok(/familiarFirst:lastFamiliarBumped\?1:undefined,/.test(html),   // [v20] 켜진 판이 아니라 실제로 재정렬된 판
     'v18: each match must record whether its top3 was re-ranked');
-  assert.ok(/reranked:T\.filter\(m=>m\.familiarFirst\|\|m\.lanePri\)\.length,/.test(html)&&/lanePri:lastLaneFirstMoved\?1:undefined,/.test(html),
+  assert.ok(/reranked:T\.filter\(m=>m\.familiarFirst\|\|m\.lanePri\|\|m\.teamPri\)\.length,/.test(html)&&/lanePri:lastLaneFirstMoved\?1:undefined,/.test(html),
     'v18: the adherence model must count re-ranked matches');
   assert.ok(/\$\{A\.reranked\?/.test(html),
     'v18: the adherence card must disclose the mixed sample');
@@ -1646,9 +1646,9 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   assert.ok(/상성만 봐도 A가 가장 유리 \(상성 70\)/.test(t));
   st.enemy=[]; st.laneMark=null;
   // 화면 연결: 요약 줄과 카드 배지
-  assert.ok(/const tie=tieGroup\(cands\.filter\(x=>x\.s\.laneTier===primary\.s\.laneTier\),primary\);/.test(html)&&/사실상 동률/.test(html)&&/아직 픽 정보 없음 — <b>숙련·메타만으로<\/b> 정렬했습니다/.test(html),'v21.1: summary shows ties and the empty-draft note');
+  assert.ok(/const tie=tieGroup\(cands\.filter\(x=>sameTier\(x,primary\)\),primary\);/.test(html)&&/사실상 동률/.test(html)&&/아직 픽 정보 없음 — <b>숙련·메타만으로<\/b> 정렬했습니다/.test(html),'v21.1: summary shows ties and the empty-draft note');
   assert.ok(/const cl=counterLine\(cands,primary\);/.test(html),'v21.1: summary shows the counter-only line');
-  assert.ok(/else if\(tieIds\.has\(c\.id\)\)\{const d=Math\.round\(\(s\.total-tieRef\.s\.total\)\*10\)\/10/.test(html)&&/const tieRef=cands\[0\], tieIds=new Set\(tieGroup\(cands\.filter\(x=>x\.s\.laneTier===tieRef\.s\.laneTier\),tieRef\)/.test(html),'v24: tied cards are measured against the displayed #1');
+  assert.ok(/else if\(tieIds\.has\(c\.id\)\)\{const d=Math\.round\(\(s\.total-tieRef\.s\.total\)\*10\)\/10/.test(html)&&/const tieRef=cands\[0\], tieIds=new Set\(tieGroup\(cands\.filter\(x=>sameTier\(x,tieRef\)\),tieRef\)/.test(html),'v24: tied cards are measured against the displayed #1');
   { /* [v24] 기준은 화면의 1순위. 손에 익은 픽 우선으로 B(58.5)가 1순위가 되면 A(60)는 '+1.5', 동률 줄에 B 가 빠지지 않는다 */
     const tg=E.tieGroup([fake('B',58.5),fake('A',60),fake('C',57.0)],fake('B',58.5));
     assert.deepEqual(Array.from(tg,x=>x.c.kr),['B','A','C'],'v24: the reference (displayed #1) leads the tie group');
@@ -1670,7 +1670,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   }
   // 점수 경로에는 동률·상성 줄이 들어가지 않는다
   const scoreSrc=html.slice(html.indexOf('function score('),html.indexOf('/* [v21.1] 1순위(점수 최고)'));
-  assert.ok(/return \{laneData,laneTier,laneMine,total,base/.test(scoreSrc)&&!/tieGroup|counterLine|TIE_BAND/.test(scoreSrc),'v21.1: display-only helpers stay out of score()');
+  assert.ok(/return \{laneData,laneTier,laneMine,laneHeld,teamTier,teamHeld,total,base/.test(scoreSrc)&&!/tieGroup|counterLine|TIE_BAND/.test(scoreSrc),'v21.1: display-only helpers stay out of score()');
 }
 
 
@@ -1905,14 +1905,99 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   // 6) 설정·기본값·화면 연결
   assert.equal(E.sanitizeWeights({}).lanePriority,true,'v24.1: lane priority is on by default — the user set this order');
   assert.equal(E.sanitizeWeights({lanePriority:false}).lanePriority,false);
-  assert.ok(/scored\.sort\(\(x,y\)=>\(y\.s\.laneTier-x\.s\.laneTier\)\|\|byTotal\(x,y\)\);/.test(html)
-    &&html.indexOf('scored.sort((x,y)=>(y.s.laneTier-x.s.laneTier)')<html.indexOf('const cands=scored.slice(0,8);'),'v24.1: lane verdict is the first sort key, applied before the list is cut to 8');
-  assert.ok(/&&x\.s\.laneTier===best\.s\.laneTier\)/.test(html),'v24.1: familiar-first never crosses a lane-verdict tier');
+  assert.ok(/scored\.sort\(\(x,y\)=>\(laneOn\?\(y\.s\.laneTier-x\.s\.laneTier\):0\)\|\|\(teamOn\?\(y\.s\.teamTier-x\.s\.teamTier\):0\)\|\|byTotal\(x,y\)\);/.test(html)
+    &&html.indexOf('scored.sort((x,y)=>(laneOn?')<html.indexOf('const cands=scored.slice(0,8);'),'v24.2: lane verdict, then team verdict, then score — applied before the list is cut to 8');
+  assert.ok(/&&sameTier\(x,best\)\)/.test(html),'v24.1: familiar-first never crosses a lane/team verdict tier');
   assert.ok(/id="laneResBtns"/.test(html)&&/onclick="editMatch\(\$\{m\.t\}\)"/.test(html)&&/id="laneOppSel"/.test(html),'v24.1: lane result can be recorded, and fixed later from the record tab');
   assert.ok(/const laneResCard=/.test(html)&&/\$\{lanePriorityNote\(\)\}/.test(html),'v24.1: the analysis and settings show whether lane-first is paying off in my own games');
   const note=E.lanePriorityNote().replace(/<[^>]+>/g,'');
   assert.ok(/사용자가 정한 순서/.test(note)&&/아직 비교할 만큼 쌓이지 않았습니다/.test(note),'v24.1: with no games the settings note makes no claim: '+note);
   assert.ok(!/상성 우위`\);break;\}/.test(html),'v24.1: ban advice no longer cites a class-matrix "advantage"');
+}
+
+/* [v24.2] 라인전 우선은 한 번도 안 해본 챔을 올리지 않는다 — 내 첫 픽 손해가 실측될 때(firstPickGateOn).
+   v24.1 에서 순서를 바꾼 8판 중 처음 잡는 챔 3판(블츠·드레이븐·크산테)의 라인전은 1무 2패였다. */
+{
+  const {loadEngine}=await import('./engine.mjs');
+  const fakeGuides={updated:'2026-12-07',champions:{
+    Orianna:{slug:'orianna',counteredBy:[{slug:'yasuo',lane:'mid'},{slug:'syndra',lane:'mid'}]},
+    Yasuo:{slug:'yasuo',counteredBy:[]},Syndra:{slug:'syndra',counteredBy:[]}}};
+  const E=loadEngine({patch:s=>s+`;GUIDES=sanitizeGuides(${JSON.stringify(fakeGuides)});GUIDES_UPDATED=guidesDate(${JSON.stringify(fakeGuides)});`});
+  await new Promise(r=>setTimeout(r,30));
+  const st=E.state, C=n=>E.byEn[n], M=E.live.matches; let t=1790000000000;
+  const push=(id,won,extra={})=>M.push(E.migrateMatch({schema:5,t:t+=1e6,lane:'top',pick:id,top:id,top3:[],ally:[],enemy:[],won,...extra}));
+  // 첫 픽 손해가 유의한 전적(첫 판 20판 6승 vs 2~3판째 30판 21승) — 미드 밖의 챔으로 만든다
+  const pool=E.DB.filter(c=>!c.lanes.includes('mid')).slice(0,20).map(c=>c.id);
+  for(let i=0;i<20;i++)push(pool[i],i<6);
+  for(let i=0;i<15;i++){push(pool[i],true);push(pool[i],i<6);}
+  push(C('Syndra').id,true,{lane:'mid'});                    // 신드라는 한 판 해봤다
+  E.computeFam(); E.invalidateSelfCheck();
+  assert.ok(E.firstPickFact(),'fixture: the first-pick loss must be significant');
+  st.lane='mid'; st.ally=[]; st.enemy=[C('Orianna').id]; st.bans=[]; st.laneMark=C('Orianna').id;
+  const y=E.score(C('Yasuo')), sy=E.score(C('Syndra'));
+  assert.ok(y.firstPick&&y.laneData===14&&y.laneTier===0&&y.laneHeld,'v24.2: a never-played counter is not promoted while the first-pick loss is measured');
+  assert.ok(!sy.firstPick&&sy.laneTier===1&&!sy.laneHeld,'v24.2: a played counter is still promoted');
+  const all=E.DB.filter(c=>c.lanes.includes('mid')).map(c=>({c,s:E.score(c)}));
+  const info=E.laneFirstInfo(all), line=E.laneLine(info).replace(/<[^>]+>/g,'');
+  assert.ok(info.up.some(x=>x.c.en==='Syndra')&&!info.up.some(x=>x.c.en==='Yasuo')&&info.held.some(x=>x.c.en==='Yasuo'),'v24.2: held picks are listed separately');
+  assert.ok(/유리 신드라/.test(line)&&/유리하지만 첫 판이라 올리지 않음 야스오/.test(line),'v24.2: the summary names the held pick: '+line);
+  // 내 라인전 기록이 있으면 그쪽을 따른다(첫 판이 아니게 되므로 당연히 보류도 없다)
+  push(C('Yasuo').id,false,{lane:'mid',enemy:[C('Orianna').id],laneMark:C('Orianna').id,laneRes:1});
+  E.computeFam(); E.invalidateSelfCheck();
+  const y2=E.score(C('Yasuo')); assert.ok(y2.laneTier===1&&!y2.laneHeld,'v24.2: after one played game the counter is promoted again');
+  // 불리 판정은 첫 판이어도 그대로 내려간다
+  st.enemy=[C('Yasuo').id]; st.laneMark=C('Yasuo').id;
+  const o=E.score(C('Orianna')); assert.ok(o.firstPick&&o.laneTier===-1,'v24.2: an unfavourable verdict still applies to a first pick');
+  // 첫 픽 손해가 실측되지 않으면(새 사용자) 보류하지 않는다 — 막을 근거도 잰 것이어야 한다
+  M.length=0; E.computeFam(); E.invalidateSelfCheck(); st.enemy=[C('Orianna').id]; st.laneMark=C('Orianna').id;
+  const y3=E.score(C('Yasuo')); assert.ok(y3.laneTier===1&&!y3.laneHeld,'v24.2: without a measured first-pick loss nothing is held');
+  assert.ok(/bd-type laneheld/.test(html)&&/라인 유리 · 첫 판/.test(html),'v24.2: held picks keep a badge');
+  st.enemy=[]; st.laneMark=null;
+}
+{ // [v24.2] 아티팩트가 전부 만료된 일회성 복구 워크플로는 남겨 두지 않는다
+  assert.ok(!fs.existsSync(new URL('../.github/workflows/recover-archives.yml',import.meta.url)),'v24.2: the expired recovery workflow is removed');
+  const pn=JSON.parse(fs.readFileSync(new URL('../data/patch-notes.json',import.meta.url),'utf8'));
+  const latest2=JSON.parse(fs.readFileSync(new URL('../data/latest.json',import.meta.url),'utf8'));
+  const cmp=(a,b)=>{const x=/^(\d+)\.(\d+)([a-z]?)$/.exec(a),y=/^(\d+)\.(\d+)([a-z]?)$/.exec(b);return (+x[1]-+y[1])||(+x[2]-+y[2])||x[3].localeCompare(y[3]);};
+  assert.ok(cmp(pn.patch,'7.3h')>=0,'v24.2: patch notes cover 7.3h');
+  assert.ok(pn.champions.every(c=>/^[A-Za-z' .&]+$/.test(c.en)),'patch-note champion names are English DB keys');
+}
+
+/* [v24.2] 조합 다음 — 라인 상대 다음 키. 선픽이라 상대를 모르고 우리 팀 사전 지정만 알 때 맨 앞 키가 된다.
+   근거는 팀 조합 축(414판 순위 일치도 0.576, 95% 0.520~0.631; 팀 점수 55 이상 57% vs 미만 42%). */
+{
+  const {loadEngine}=await import('./engine.mjs');
+  const E=loadEngine(); await new Promise(r=>setTimeout(r,30));
+  const st=E.state, C=n=>E.byEn[n], M=E.live.matches;
+  assert.equal(E.TEAM_TIER_MIN,55);
+  // 서폿, 아군 원딜 진·미드 아리만 예고됨(탱·이니시 없음), 상대 모름
+  st.lane='sup'; st.ally=[C('Jinx').id,C('Ahri').id]; st.enemy=[]; st.bans=[]; st.laneMark=null;
+  const all=E.DB.filter(c=>c.lanes.includes('sup')&&!st.ally.includes(c.id)).map(c=>({c,s:E.score(c)}));
+  const up=all.filter(x=>x.s.teamTier===1);
+  assert.ok(up.length>0&&up.length<all.length,'v24.2: the team verdict splits the candidates');
+  assert.ok(all.every(x=>x.s.teamTier===(x.s.teamAxis>=55?1:0)),'v24.2: team verdict = team score ≥ TEAM_TIER_MIN (no record → nothing held)');
+  assert.ok(up.some(x=>x.c.cls==='tank'),'v24.2: with no tank declared, a tank fills the team');
+  const info=E.teamFirstInfo(all); let line=E.teamLine(info,false).replace(/<[^>]+>/g,'');
+  assert.ok(info.on&&/^조합 우선 · 우리 팀 징크스·아리 — 조합을 채우는 /.test(line),'v24.2: with no lane opponent the team line leads: '+line);
+  line=E.teamLine(info,true).replace(/<[^>]+>/g,'');
+  assert.ok(/^그다음 조합 · /.test(line),'v24.2: with a known lane opponent the team line reads as the second key');
+  st.ally=[]; assert.equal(E.teamFirstInfo(E.DB.filter(c=>c.lanes.includes('sup')).map(c=>({c,s:E.score(c)}))),null,'v24.2: no allies, no team line');
+  assert.ok(E.DB.filter(c=>c.lanes.includes('sup')).every(c=>E.score(c).teamTier===0),'v24.2: no allies, no team verdict');
+  // 첫 픽 손해가 실측되면 한 번도 안 해본 챔은 조합으로도 올리지 않는다
+  let t=1790000000000; const push=(id,won)=>M.push(E.migrateMatch({schema:5,t:t+=1e6,lane:'top',pick:id,top:id,top3:[],ally:[],enemy:[],won}));
+  const pool=E.DB.filter(c=>!c.lanes.includes('sup')).slice(0,20).map(c=>c.id);
+  for(let i=0;i<20;i++)push(pool[i],i<6); for(let i=0;i<15;i++){push(pool[i],true);push(pool[i],i<6);}
+  E.computeFam(); E.invalidateSelfCheck(); st.ally=[C('Jinx').id,C('Ahri').id];
+  const held=E.DB.filter(c=>c.lanes.includes('sup')&&!st.ally.includes(c.id)).map(c=>({c,s:E.score(c)})).filter(x=>x.s.teamAxis>=55);
+  assert.ok(held.length&&held.every(x=>x.s.firstPick&&x.s.teamTier===0&&x.s.teamHeld),'v24.2: never-played champions are not promoted by the team key either');
+  const note=E.teamPriorityNote().replace(/<[^>]+>/g,'');
+  assert.ok(/사용자가 정한 순서/.test(note),'v24.2: settings note explains the order: '+note);
+  M.length=0; E.computeFam(); E.invalidateSelfCheck(); st.ally=[];
+  // 설정·기록·화면
+  assert.equal(E.sanitizeWeights({}).teamPriority,true); assert.equal(E.sanitizeWeights({teamPriority:false}).teamPriority,false);
+  assert.equal(E.migrateMatch({schema:5,t:1,lane:'mid',pick:C('Ahri').id,ally:[],enemy:[],won:true,teamPri:1}).teamPri,1,'v24.2: the team re-rank flag survives migration');
+  assert.ok(/\.rec\.top1\.teamfirst::before\{content:"TEAM"\}/.test(html)&&/teamPri:lastTeamFirstMoved\?1:undefined,/.test(html),'v24.2: a team-promoted #1 is labelled and recorded');
+  assert.ok(/사전 지정\(예고\) 픽도 넣으세요/.test(html),'v24.2: the ally box asks for declared picks');
 }
 
 console.log(`WR Picker smoke tests passed: ${champions.length} champions, ${rows.length} role rows.`);
