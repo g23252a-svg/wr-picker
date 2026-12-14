@@ -1670,7 +1670,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   }
   // 점수 경로에는 동률·상성 줄이 들어가지 않는다
   const scoreSrc=html.slice(html.indexOf('function score('),html.indexOf('/* [v21.1] 1순위(점수 최고)'));
-  assert.ok(/return \{laneData,laneTier,laneMine,teamTier,total,base/.test(scoreSrc)&&!/tieGroup|counterLine|TIE_BAND/.test(scoreSrc),'v21.1: display-only helpers stay out of score()');
+  assert.ok(/return \{laneData,laneTier,laneMine,teamTier,enemyData,enemyTier,total,base/.test(scoreSrc)&&!/tieGroup|counterLine|TIE_BAND/.test(scoreSrc),'v21.1: display-only helpers stay out of score()');
 }
 
 
@@ -1905,7 +1905,8 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   // 6) 설정·기본값·화면 연결
   assert.equal(E.sanitizeWeights({}).lanePriority,true,'v24.1: lane priority is on by default — the user set this order');
   assert.equal(E.sanitizeWeights({lanePriority:false}).lanePriority,false);
-  assert.ok(/scored\.sort\(\(x,y\)=>\(laneOn\?\(y\.s\.laneTier-x\.s\.laneTier\):0\)\|\|\(teamOn\?\(y\.s\.teamTier-x\.s\.teamTier\):0\)\|\|byTotal\(x,y\)\);/.test(html)
+  assert.ok(/scored\.sort\(\(x,y\)=>\(laneOn\?\(y\.s\.laneTier-x\.s\.laneTier\):0\)\|\|\(enemyOn\?\(y\.s\.enemyTier-x\.s\.enemyTier\):0\)\|\|\(teamOn\?\(y\.s\.teamTier-x\.s\.teamTier\):0\)\|\|byTotal\(x,y\)\);/.test(html)
+    &&/teamOn=!laneKnown&&/.test(html)&&/const enemyOn=laneOn&&state\.enemy\.length>1;/.test(html)
     &&html.indexOf('scored.sort((x,y)=>(laneOn?')<html.indexOf('const cands=scored.slice(0,8);'),'v24.2: lane verdict, then team verdict, then score — applied before the list is cut to 8');
   assert.ok(/&&sameTier\(x,best\)\)/.test(html),'v24.1: familiar-first never crosses a lane/team verdict tier');
   assert.ok(/id="laneResBtns"/.test(html)&&/onclick="editMatch\(\$\{m\.t\}\)"/.test(html)&&/id="laneOppSel"/.test(html),'v24.1: lane result can be recorded, and fixed later from the record tab');
@@ -1970,9 +1971,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   assert.ok(all.every(x=>x.s.teamTier===(x.s.teamAxis>=55?1:0)),'v24.2: team verdict = team score ≥ TEAM_TIER_MIN');
   assert.ok(up.some(x=>x.c.cls==='tank'),'v24.2: with no tank declared, a tank fills the team');
   const info=E.teamFirstInfo(all); let line=E.teamLine(info,false).replace(/<[^>]+>/g,'');
-  assert.ok(info.on&&/^조합 우선 · 우리 팀 징크스·아리 — 조합을 채우는 /.test(line),'v24.2: with no lane opponent the team line leads: '+line);
-  line=E.teamLine(info,true).replace(/<[^>]+>/g,'');
-  assert.ok(/^그다음 조합 · /.test(line),'v24.2: with a known lane opponent the team line reads as the second key');
+  assert.ok(info.on&&/^조합 우선 · 우리 팀 징크스·아리 \(상대 라이너 미공개\) — 조합을 채우는 /.test(line),'v24.2: with no lane opponent the team line leads: '+line);
   st.ally=[]; assert.equal(E.teamFirstInfo(E.DB.filter(c=>c.lanes.includes('sup')).map(c=>({c,s:E.score(c)}))),null,'v24.2: no allies, no team line');
   assert.ok(E.DB.filter(c=>c.lanes.includes('sup')).every(c=>E.score(c).teamTier===0),'v24.2: no allies, no team verdict');
   // 첫 픽 손해가 실측되면 한 번도 안 해본 챔은 조합으로도 올리지 않는다
@@ -1990,6 +1989,34 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   assert.equal(E.migrateMatch({schema:5,t:1,lane:'mid',pick:C('Ahri').id,ally:[],enemy:[],won:true,teamPri:1}).teamPri,1,'v24.2: the team re-rank flag survives migration');
   assert.ok(/\.rec\.top1\.teamfirst::before\{content:"TEAM"\}/.test(html)&&/teamPri:lastTeamFirstMoved\?1:undefined,/.test(html),'v24.2: a team-promoted #1 is labelled and recorded');
   assert.ok(/사전 지정\(예고\) 픽도 넣으세요/.test(html),'v24.2: the ally box asks for declared picks');
+}
+
+/* [v24.2] 상대 라이너가 열리면: 라인 판정 → 열린 나머지 상대(가이드 자료) → 점수. 안 열리면: 우리 팀 조합 → 점수. */
+{
+  const {loadEngine}=await import('./engine.mjs');
+  const fg={updated:'2026-12-07',champions:{
+    Orianna:{slug:'orianna',counteredBy:[{slug:'syndra',lane:'mid'}]},
+    Zed:{slug:'zed',counteredBy:[{slug:'lissandra',lane:'mid'}]},          // 리산드라가 제드를 잡는다
+    Lissandra:{slug:'lissandra',counteredBy:[{slug:'lee-sin',lane:'jungle'}]}, // 리 신이 리산드라를 잡는다
+    'Lee Sin':{slug:'lee-sin',counteredBy:[]},Syndra:{slug:'syndra',counteredBy:[]}}};
+  const E=loadEngine({patch:s=>s+`;GUIDES=sanitizeGuides(${JSON.stringify(fg)});`}); await new Promise(r=>setTimeout(r,30));
+  const st=E.state, C=n=>E.byEn[n];
+  st.lane='mid'; st.ally=[]; st.bans=[];
+  // 라이너 오리아나 + 열린 상대 제드(탑 가정): 리산드라는 제드 카운터 → +1
+  st.enemy=[C('Orianna').id,C('Zed').id]; st.laneMark=C('Orianna').id;
+  let l=E.score(C('Lissandra')); assert.ok(l.enemyData===1&&l.enemyTier===1&&l.cNotes.some(n=>/열린 상대 가이드 자료\(라인 무관\): 제드 카운터/.test(n)),'v24.2: a guide counter against an open non-laner enemy counts');
+  assert.equal(E.score(C('Syndra')).enemyTier,0,'v24.2: the laner is not counted twice');
+  // 리 신이 열리면 리산드라는 +1 −1 = 0
+  st.enemy=[C('Orianna').id,C('Zed').id,C('Lee Sin').id];
+  l=E.score(C('Lissandra')); assert.ok(l.enemyData===0&&l.enemyTier===0,'v24.2: counters both ways cancel');
+  // 요약 줄
+  st.enemy=[C('Orianna').id,C('Zed').id];
+  const all=E.DB.filter(c=>c.lanes.includes('mid')).map(c=>({c,s:E.score(c)}));
+  const line=E.enemyLine(all,true).replace(/<[^>]+>/g,'');
+  assert.ok(/^그다음 상대 조합 · 제드 — 자료상 유리 리산드라/.test(line),'v24.2: the second line names the open enemies: '+line);
+  assert.equal(E.enemyLine(all,false),'','v24.2: off → no line');
+  st.enemy=[C('Orianna').id]; assert.equal(E.enemyLine(E.DB.filter(c=>c.lanes.includes('mid')).map(c=>({c,s:E.score(c)})),true),'','v24.2: only the laner open → no enemy line');
+  st.enemy=[]; st.laneMark=null;
 }
 
 console.log(`WR Picker smoke tests passed: ${champions.length} champions, ${rows.length} role rows.`);

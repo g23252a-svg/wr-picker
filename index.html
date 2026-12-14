@@ -2596,6 +2596,22 @@ function score(cand){
   const teamAxis=clamp(50+team,0,100);
   // [v24.2] 조합 판정 — 아군(사전 지정 포함)이 있을 때만.
   const teamTier=(state.ally.length&&teamAxis>=TEAM_TIER_MIN)?1:0;
+  /* [v24.2] 라인 상대 말고 열린 상대에 대한 자료 판정 — 가이드 카운터 관계만(라인 무관, 그래서 약하다).
+     상대 조합에 대한 특성 추정(고기동 → 점착 CC 등)은 내 414판에서 승패를 가르지 못해(순위 일치도 0.482,
+     '유리' 47% vs '불리' 54%) 순서의 키로 쓰지 않는다 — 점수 안에서 자동 보정된 무게로만 남는다.
+     가이드 관계는 열린 상대 2명 이상인 371판 중 18판에만 걸릴 만큼 드물어 대부분의 판에서 0이다. */
+  let enemyData=0; const enemyNotes=[];
+  if(GUIDES&&state.enemy.length){
+    const gc=guideOf(cand);
+    for(const id of state.enemy){
+      if(laner&&id===laner.id)continue;
+      const e=byId[id], ge=e&&guideOf(e); if(!ge||!gc)continue;
+      if((ge.counteredBy||[]).some(x=>x.slug===gc.slug)){enemyData++;enemyNotes.push(e.kr+' 카운터');}
+      if((gc.counteredBy||[]).some(x=>x.slug===ge.slug)){enemyData--;enemyNotes.push(e.kr+'에게 불리(-)');}
+    }
+    if(enemyNotes.length)cNotes.push('열린 상대 가이드 자료(라인 무관): '+enemyNotes.join(', '));
+  }
+  const enemyTier=Math.sign(enemyData);
   const counterAxis=clamp(50+counter,0,100);
   const tierW=W.tier*TR.tier;
   const teamW=state.ally.length?W.team*TR.team:0;
@@ -2613,7 +2629,7 @@ function score(cand){
   if(state.laneMark!=null&&laner)confidence+=10; else confidence+=Math.round(lanerConf*7);
   if(dataAge>3)confidence-=Math.min(20,(dataAge-3)*2);
   confidence=Math.round(clamp(confidence,25,95));
-  return {laneData,laneTier,laneMine,teamTier,total,base,cTier,rawMeta,cWR,cPick,cBan,adjustedWR,statReliability,metaKnown,dataAge,trend,momentum,team,counter,teamAxis,counterAxis,teamNotes,cNotes,comfort,hasComfort,comfortAuto,offPool:!hasComfort,cwUsed:cw,offRole,confidence,games,firstPick,laneFirst,familiarity,cInfo,laner,lanerFit,lanerConf,lanerEvidence,axisTrust:TR};
+  return {laneData,laneTier,laneMine,teamTier,enemyData,enemyTier,total,base,cTier,rawMeta,cWR,cPick,cBan,adjustedWR,statReliability,metaKnown,dataAge,trend,momentum,team,counter,teamAxis,counterAxis,teamNotes,cNotes,comfort,hasComfort,comfortAuto,offPool:!hasComfort,cwUsed:cw,offRole,confidence,games,firstPick,laneFirst,familiarity,cInfo,laner,lanerFit,lanerConf,lanerEvidence,axisTrust:TR};
 }
 
 /* [v21.1] 1순위(점수 최고)와 TIE_BAND 안의 후보들. 손에 익은 픽 우선이 순서를 바꿨어도 점수로 잰다. */
@@ -2647,16 +2663,26 @@ function teamLine(info,laneKnown){
   if(!info)return '';
   const nm=a=>a.slice(0,4).map(x=>`<b>${esc(x.c.kr)}</b>`).join(' · ')+(a.length>4?` 외 ${a.length-4}`:'');
   const who=info.allies.map(c=>esc(c.kr)).join('·');
-  const head=info.on?`<b>${laneKnown?'그다음 조합':'조합 우선'}</b> · 우리 팀 ${who}`:`우리 팀 ${who} <span>(조합 다음 꺼짐 — 점수순)</span>`;
+  const head=info.on?`<b>${laneKnown?'그다음 조합':'조합 우선'}</b> · 우리 팀 ${who} <span>(상대 라이너 미공개)</span>`:`우리 팀 ${who} <span>(조합 다음 꺼짐 — 점수순)</span>`;
   const parts=[];
   if(info.up.length)parts.push(`조합을 채우는 ${nm(info.up)}`);
   return `${head} — ${parts.length?parts.join(' / '):`팀 점수 ${TEAM_TIER_MIN} 이상인 후보 없음`}${info.on&&info.over?` <span>· 점수 1위 ${esc(info.over.c.kr)} 대신 올림</span>`:''}`;
+}
+function enemyLine(scored,on){
+  if(!on)return '';
+  const others=state.enemy.filter(id=>!scored.some(x=>x.s.laner&&x.s.laner.id===id)).map(id=>byId[id]).filter(Boolean);
+  if(!others.length)return '';
+  const up=scored.filter(x=>x.s.enemyTier>0), dn=scored.filter(x=>x.s.enemyTier<0);
+  const nm=a=>a.slice(0,4).map(x=>`<b>${esc(x.c.kr)}</b>`).join(' · ')+(a.length>4?` 외 ${a.length-4}`:'');
+  const who=others.map(c=>esc(c.kr)).join('·');
+  if(!up.length&&!dn.length)return `그다음 상대 조합 · ${who} — <span>가이드 자료가 이 후보들을 가르지 못합니다(점수순)</span>`;
+  return `<b>그다음 상대 조합</b> · ${who} — ${[up.length?`자료상 유리 ${nm(up)}`:'',dn.length?`불리 ${nm(dn)}`:''].filter(Boolean).join(' / ')} <span>· 라인 무관 가이드 자료라 약한 근거</span>`;
 }
 function teamPriorityNote(){
   try{
     const rows=replayPass(false).filter(r=>r.hasAlly), w=a=>a.filter(r=>r.won).length, pc=(a)=>Math.round(w(a)/a.length*100);
     const hi=rows.filter(r=>r.team>=TEAM_TIER_MIN), lo=rows.filter(r=>r.team<TEAM_TIER_MIN);
-    const head='라인 다음은 조합 — <b>사용자가 정한 순서</b>라 기본으로 켭니다. 점수는 그대로이고 순서만 바꿉니다. 선픽이라 상대를 모를 땐 이 키가 맨 앞입니다.';
+    const head='라인 다음은 조합 — <b>사용자가 정한 순서</b>라 기본으로 켭니다. 점수는 그대로이고 순서만 바꿉니다. 상대 라이너가 열리면 이 키 대신 라인 판정과 열린 상대 자료가 앞에 섭니다.';
     if(hi.length<MIN_BUCKET||lo.length<MIN_BUCKET)return head+` 내 전적에서 팀 점수 ${TEAM_TIER_MIN} 이상/미만 판이 아직 ${hi.length}/${lo.length}판이라 비교하지 않습니다.`;
     const p=propDiffP(w(hi),hi.length,w(lo),lo.length);
     return head+` 내 전적: 고른 챔의 팀 점수 ${TEAM_TIER_MIN} 이상 <b>${pc(hi)}%</b>(${hi.length}판) vs 미만 <b>${pc(lo)}%</b>(${lo.length}판), 우연일 확률 ${fmtP(p)}.`
@@ -3178,18 +3204,23 @@ function render(){
      라인 자료상 유리한 챔이 목록에 들어온다. */
   const laneInfo=laneFirstInfo(scored), teamInfo=teamFirstInfo(scored);
   lastLaneFirstMoved=false; lastTeamFirstMoved=false;
-  /* [v24.2] 순서 = 라인 판정 → 조합 판정 → 점수. 둘 다 사용자가 끌 수 있고, 꺼진 키는 0으로 본다. */
-  const laneOn=!!(laneInfo&&laneInfo.on), teamOn=!!(teamInfo&&teamInfo.on);
+  /* [v24.2] 순서 — 사용자가 정한 대로:
+       · 상대 라이너가 열렸으면: 라인 판정 → 열린 나머지 상대에 대한 자료 판정 → 점수
+       · 상대 라이너가 안 열렸으면: 우리 팀(사전 지정 포함) 조합 판정 → 점수
+     둘 다 사용자가 끌 수 있고, 꺼진 키는 0으로 본다. 점수는 어느 경우에도 그대로다. */
+  const laneKnown=!!laneInfo;
+  const laneOn=!!(laneInfo&&laneInfo.on), teamOn=!laneKnown&&!!(teamInfo&&teamInfo.on);
+  const enemyOn=laneOn&&state.enemy.length>1;
   if(laneOn||teamOn){
     const plainTop=scored[0];
-    scored.sort((x,y)=>(laneOn?(y.s.laneTier-x.s.laneTier):0)||(teamOn?(y.s.teamTier-x.s.teamTier):0)||byTotal(x,y));
+    scored.sort((x,y)=>(laneOn?(y.s.laneTier-x.s.laneTier):0)||(enemyOn?(y.s.enemyTier-x.s.enemyTier):0)||(teamOn?(y.s.teamTier-x.s.teamTier):0)||byTotal(x,y));
     const t=scored[0];
     if(t!==plainTop){
       if(laneOn&&t.s.laneTier!==plainTop.s.laneTier){laneInfo.over=plainTop;lastLaneFirstMoved=true;}
       else {if(teamInfo)teamInfo.over=plainTop;lastTeamFirstMoved=true;}
     }
   }
-  const sameTier=(x,y)=>(!laneOn||x.s.laneTier===y.s.laneTier)&&(!teamOn||x.s.teamTier===y.s.teamTier);
+  const sameTier=(x,y)=>(!laneOn||x.s.laneTier===y.s.laneTier)&&(!enemyOn||x.s.enemyTier===y.s.enemyTier)&&(!teamOn||x.s.teamTier===y.s.teamTier);
   const cands=scored.slice(0,8);
   /* [v18] '손에 익은 픽 우선' — 기본 꺼짐, 사용자가 켤 때만 동작한다.
    *
@@ -3238,7 +3269,8 @@ function render(){
     if(!state.ally.length&&!state.enemy.length)extra.push(`<div class="tieline">아직 픽 정보 없음 — <b>숙련·메타만으로</b> 정렬했습니다. 이 두 값은 패치 동안 거의 안 바뀌어 첫 화면은 매번 같습니다. 선픽이라 상대를 모르면 <b>우리 팀 사전 지정 픽</b>이라도 넣으세요 — 조합은 내 전적에서 유일하게 승패를 가른 축입니다.</div>`);
     const fa=familiarAlt(cands,primary);
     if(fa)extra.push(`<div class="tieline">${fa}</div>`);
-    const tl=teamLine(teamInfo,!!(laneInfo&&!laneInfo.nodata));
+    // 라이너가 열렸으면 두 번째 줄은 '열린 나머지 상대', 안 열렸으면 '우리 팀 조합'
+    const tl=laneKnown?enemyLine(scored,enemyOn):teamLine(teamInfo,false);
     if(tl)extra.unshift(`<div class="laneline team">${tl}</div>`);
     const ll=laneLine(laneInfo);
     if(ll)extra.unshift(`<div class="laneline${laneInfo.nodata?' warn':''}">${ll}</div>`);
@@ -3479,7 +3511,7 @@ function renderCfg(){
         <span><b>라인전 우선</b> <span class="ffnote">— 라인 상대가 확실하면, 자료상 유리한 챔을 먼저·불리한 챔을 뒤로(같은 칸 안은 점수순)</span></span></label>
       <div class="poolnote ffwarn">${lanePriorityNote()}</div>
       <label class="ffrow"><input type="checkbox" ${weights.teamPriority!==false?'checked':''} onchange="setTeamPriority(this.checked)">
-        <span><b>조합 다음</b> <span class="ffnote">— 같은 라인 판정 칸 안에서, 우리 팀(사전 지정 포함)과 조합이 맞는 챔을 먼저(팀 점수 ${TEAM_TIER_MIN} 이상)</span></span></label>
+        <span><b>조합 다음</b> <span class="ffnote">— 상대 라이너가 안 열렸을 때, 우리 팀(사전 지정 포함)과 조합이 맞는 챔을 먼저(팀 점수 ${TEAM_TIER_MIN} 이상)</span></span></label>
       <div class="poolnote ffwarn">${teamPriorityNote()}</div>
       <label class="ffrow"><input type="checkbox" ${weights.familiarFirst?'checked':''} onchange="setFamiliarFirst(this.checked)">
         <span><b>손에 익은 픽 우선</b> <span class="ffnote">— 점수 차이가 ${FAMILIAR_BAND}점 이내면 더 많이 해본 챔을 위로</span></span></label>
