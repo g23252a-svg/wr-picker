@@ -533,7 +533,7 @@ button:disabled{cursor:not-allowed;opacity:.38}
 .decision-summary .laneline .stale{color:#e0a24a}
 .bd-type.laneup{border-color:#28513c;color:#8be0b0;background:#10241b}.bd-type.teamup{border-color:#2b4a5a;color:#8cc8e8;background:#0f1f28}[data-theme="light"] .bd-type.teamup{background:#eaf4fb;color:#1d5b7a}
 .decision-summary .laneline.team{color:var(--dim)}
-.bd-type.laneheld{border-color:#3d4a3f;color:#9fb5a5;background:transparent;border-style:dashed}.bd-type.lanedn{border-color:#5a2b2b;color:#f0a0a0;background:#241010}
+.bd-type.lanedn{border-color:#5a2b2b;color:#f0a0a0;background:#241010}
 [data-theme="light"] .bd-type.laneup{background:#eaf8ef;color:#1d6b43}[data-theme="light"] .bd-type.lanedn{background:#fbecec;color:#a03a3a}
 .lgsel.sm{max-width:150px;font-size:11.5px;padding:3px 6px}
 .bd-type.tie{border-color:#6b6b3a;color:#e6d98a}
@@ -2450,7 +2450,7 @@ function score(cand){
 
   // ---- counter ----
   let counter=0; let laneSum=0; const cNotes=[]; let laner=null; let lanerFit=0, lanerConf=0, lanerEvidence=null;
-  let laneData=0, laneTier=0, laneMine=null, laneHeld=false;
+  let laneData=0, laneTier=0, laneMine=null;
   if(state.enemy.length){
     /* [v9] 상대 라이너는 적 전체를 5라인에 한 번에 배정해서 정한다.
        한 명씩 '이 라인이 주 라인인가'를 묻던 예전 방식은 실사용 146판 중
@@ -2589,16 +2589,13 @@ function score(cand){
   const lfm=famMap[cand.id], laneFirst = games>0 && !(lfm&&lfm.lane&&lfm.lane[state.lane]&&lfm.lane[state.lane].n>0);   // [v24] autoFam 꺼도 실측 기준          // 챔은 해봤지만 이 라인은 처음 — 표시용(점수 무관)
   const familiarity = (firstPick&&firstPickGateOn()) ? -FIRST_PICK_PENALTY
                     : 0;
-  /* [v24.2] 라인전 우선은 한 번도 안 해본 챔을 올리지 않는다(내 첫 픽 손해가 실측될 때). 가이드 카운터는
-     '그 챔을 다룰 줄 안다'는 전제의 상성이다. v24.1 에서 라인전 우선이 순서를 바꾼 8판 중 3판이 처음 잡는
-     챔이었고(블츠·드레이븐·크산테) 라인전은 1무 2패였다. 반면 첫 픽 손해는 내 전적에서 실측돼 있다
-     (414판: 처음 잡는 챔 39% vs 2~3판째 61%, p=0.010). 잰 것과 재지 않은 것이 부딪치면 잰 쪽을 따른다.
-     자료상 유리하다는 사실은 배지로 남긴다(laneHeld) — 고르는 건 사용자다. 불리 판정은 그대로 둔다. */
-  if(laneTier>0&&firstPick&&!laneMine&&firstPickGateOn()){laneTier=0;laneHeld=true;}
+  /* [v24.2] 처음 잡는 챔도 라인·조합 판정으로 올린다 — 사용자의 결정: "첫 잡는 챔을 안 하면 실력이 안 는다.
+     라인·조합이 유리하면 넣고, 능숙도는 하면서 올리면 된다." 한때(같은 v24.2 초안) 첫 픽 손해가 실측될 때
+     첫 판 챔을 순서에서 보류했으나 되돌렸다. 첫 픽 손해(39% vs 61%)는 점수의 감점(FIRST_PICK_PENALTY)과
+     '첫 픽' 배지로만 남는다 — 같은 칸 안의 순서에만 영향을 준다. */
   const teamAxis=clamp(50+team,0,100);
-  // [v24.2] 조합 판정 — 아군이 있을 때만. 한 번도 안 해본 챔은 라인과 같은 이유로 올리지 않는다.
-  let teamTier=(state.ally.length&&teamAxis>=TEAM_TIER_MIN)?1:0, teamHeld=false;
-  if(teamTier>0&&firstPick&&firstPickGateOn()){teamTier=0;teamHeld=true;}
+  // [v24.2] 조합 판정 — 아군(사전 지정 포함)이 있을 때만.
+  const teamTier=(state.ally.length&&teamAxis>=TEAM_TIER_MIN)?1:0;
   const counterAxis=clamp(50+counter,0,100);
   const tierW=W.tier*TR.tier;
   const teamW=state.ally.length?W.team*TR.team:0;
@@ -2616,7 +2613,7 @@ function score(cand){
   if(state.laneMark!=null&&laner)confidence+=10; else confidence+=Math.round(lanerConf*7);
   if(dataAge>3)confidence-=Math.min(20,(dataAge-3)*2);
   confidence=Math.round(clamp(confidence,25,95));
-  return {laneData,laneTier,laneMine,laneHeld,teamTier,teamHeld,total,base,cTier,rawMeta,cWR,cPick,cBan,adjustedWR,statReliability,metaKnown,dataAge,trend,momentum,team,counter,teamAxis,counterAxis,teamNotes,cNotes,comfort,hasComfort,comfortAuto,offPool:!hasComfort,cwUsed:cw,offRole,confidence,games,firstPick,laneFirst,familiarity,cInfo,laner,lanerFit,lanerConf,lanerEvidence,axisTrust:TR};
+  return {laneData,laneTier,laneMine,teamTier,total,base,cTier,rawMeta,cWR,cPick,cBan,adjustedWR,statReliability,metaKnown,dataAge,trend,momentum,team,counter,teamAxis,counterAxis,teamNotes,cNotes,comfort,hasComfort,comfortAuto,offPool:!hasComfort,cwUsed:cw,offRole,confidence,games,firstPick,laneFirst,familiarity,cInfo,laner,lanerFit,lanerConf,lanerEvidence,axisTrust:TR};
 }
 
 /* [v21.1] 1순위(점수 최고)와 TIE_BAND 안의 후보들. 손에 익은 픽 우선이 순서를 바꿨어도 점수로 잰다. */
@@ -2636,15 +2633,15 @@ function tieGroup(cands,ref){
 function laneFirstInfo(scored){
   const ref=scored.find(x=>x.s.laner&&(state.laneMark===x.s.laner.id||x.s.lanerConf>=LANE_SURE_CONF));
   if(!ref)return null;
-  const up=scored.filter(x=>x.s.laneTier>0), down=scored.filter(x=>x.s.laneTier<0), held=scored.filter(x=>x.s.laneHeld);
+  const up=scored.filter(x=>x.s.laneTier>0), down=scored.filter(x=>x.s.laneTier<0);
   const known=scored.filter(x=>x.s.lanerEvidence==='data'||x.s.laneMine).length;
-  return {on:weights.lanePriority!==false,laner:ref.s.laner,up,down,held,known,total:scored.length,nodata:known===0,over:null};
+  return {on:weights.lanePriority!==false,laner:ref.s.laner,up,down,known,total:scored.length,nodata:known===0,over:null};
 }
 /* [v24.2] 조합 판정 현황 — 아군이 있을 때만. 선픽(상대 모름)일 때 요약의 첫 줄이 된다. */
 function teamFirstInfo(scored){
   if(!state.ally.length)return null;
-  const up=scored.filter(x=>x.s.teamTier>0), held=scored.filter(x=>x.s.teamHeld);
-  return {on:weights.teamPriority!==false,allies:state.ally.map(id=>byId[id]).filter(Boolean),up,held,total:scored.length,over:null};
+  const up=scored.filter(x=>x.s.teamTier>0);
+  return {on:weights.teamPriority!==false,allies:state.ally.map(id=>byId[id]).filter(Boolean),up,total:scored.length,over:null};
 }
 function teamLine(info,laneKnown){
   if(!info)return '';
@@ -2653,7 +2650,6 @@ function teamLine(info,laneKnown){
   const head=info.on?`<b>${laneKnown?'그다음 조합':'조합 우선'}</b> · 우리 팀 ${who}`:`우리 팀 ${who} <span>(조합 다음 꺼짐 — 점수순)</span>`;
   const parts=[];
   if(info.up.length)parts.push(`조합을 채우는 ${nm(info.up)}`);
-  if(info.held.length)parts.push(`맞지만 첫 판이라 올리지 않음 ${nm(info.held)}`);
   return `${head} — ${parts.length?parts.join(' / '):`팀 점수 ${TEAM_TIER_MIN} 이상인 후보 없음`}${info.on&&info.over?` <span>· 점수 1위 ${esc(info.over.c.kr)} 대신 올림</span>`:''}`;
 }
 function teamPriorityNote(){
@@ -2665,7 +2661,7 @@ function teamPriorityNote(){
     const p=propDiffP(w(hi),hi.length,w(lo),lo.length);
     return head+` 내 전적: 고른 챔의 팀 점수 ${TEAM_TIER_MIN} 이상 <b>${pc(hi)}%</b>(${hi.length}판) vs 미만 <b>${pc(lo)}%</b>(${lo.length}판), 우연일 확률 ${fmtP(p)}.`
       +(p!=null&&p<=SIG_P&&pc(hi)>pc(lo)?' 조합이 맞는 픽이 실제로 더 이겼습니다.':' 아직 차이가 우연 범위입니다.')
-      +` 다만 문턱 ${TEAM_TIER_MIN}는 이 표를 보고 고른 값이라 실제보다 좋아 보일 수 있습니다. 한 번도 안 해본 챔은 올리지 않습니다.`;
+      +` 다만 문턱 ${TEAM_TIER_MIN}는 이 표를 보고 고른 값이라 실제보다 좋아 보일 수 있습니다. 처음 잡는 챔도 조합이 맞으면 올립니다.`;
   }catch(e){return '';}
 }
 function guidesAgeDays(){
@@ -2687,8 +2683,7 @@ function laneLine(info){
   const parts=[];
   if(info.up.length)parts.push(`유리 ${nm(info.up)}`);
   if(info.down.length)parts.push(`불리 ${nm(info.down)}`);
-  if(info.held&&info.held.length)parts.push(`유리하지만 첫 판이라 올리지 않음 ${nm(info.held)}`);
-  const rest=info.total-info.up.length-info.down.length-(info.held?info.held.length:0);
+  const rest=info.total-info.up.length-info.down.length;
   const head=info.on?`<b>라인전 우선</b> · 상대 ${L}`:`상대 ${L} 라인 자료 <span>(라인전 우선 꺼짐 — 점수순)</span>`;
   return `${head} — ${parts.length?parts.join(' / '):'순서를 바꿀 만큼 뚜렷한 자료는 없음'} <span>· 나머지 ${rest}명은 자료 없음${info.on&&info.over?` · 점수 1위 ${esc(info.over.c.kr)} 대신 올림`:''}</span>${guidesAgeNote()}`;
 }
@@ -3308,8 +3303,7 @@ function render(){
        이유가 안 보이면 사용자는 엔진이 고장났다고 느낀다. */
     if(s.laneTier>0)badge+=`<span class="bd-type laneup" title="${s.laneMine?'내 라인전 기록':'가이드·유명 상성 자료'} 기준. 추정이 아닙니다.">라인 유리${s.laneMine?' · 내 기록':''}</span>`;
     if(s.teamTier>0&&state.ally.length)badge+=`<span class="bd-type teamup" title="우리 팀(사전 지정 포함)과의 조합 점수 ${Math.round(s.teamAxis)} — ${TEAM_TIER_MIN} 이상. 내 전적에서 이 칸의 픽이 더 이겼습니다.">조합 맞음</span>`;
-    if(s.laneHeld)badge+=`<span class="bd-type laneheld" title="가이드상 라인 상대에게 유리하지만 한 번도 안 해본 챔이라 라인전 우선으로 올리지 않았습니다 — 내 전적에서 처음 잡는 챔은 2~3판째보다 확실히 덜 이깁니다.">라인 유리 · 첫 판</span>`;
-    else if(s.laneTier<0)badge+=`<span class="bd-type lanedn" title="${s.laneMine?'내 라인전 기록':'가이드·유명 상성 자료'} 기준. 추정이 아닙니다.">라인 불리${s.laneMine?' · 내 기록':''}</span>`;
+    if(s.laneTier<0)badge+=`<span class="bd-type lanedn" title="${s.laneMine?'내 라인전 기록':'가이드·유명 상성 자료'} 기준. 추정이 아닙니다.">라인 불리${s.laneMine?' · 내 기록':''}</span>`;
     if(s.laneFirst)badge+=`<span class="bd-first" title="이 챔은 ${s.games}판 해봤지만 ${LANEKR[state.lane]}에서는 처음입니다.${laneFirstSentence('lane')} 점수에는 넣지 않았습니다.">${LANEKR[state.lane]} 첫 판</span>`;
     else if(s.firstPick){
       const fpf=firstPickFact();
@@ -3556,7 +3550,7 @@ function lanePriorityNote(){
     return head+` 내 전적: 자료상 유리했던 판 <b>${pc(f.up)}%</b>(${f.up.n}판) vs 불리했던 판 <b>${pc(f.dn)}%</b>(${f.dn.n}판), 우연일 확률 ${fmtP(f.p)} — `
       +(sig?(pc(f.up)>pc(f.dn)?'자료상 유리한 픽이 실제로 더 이겼습니다.':'<b>자료상 불리한 픽이 오히려 더 이겼습니다.</b> 이 순서가 손해일 수 있습니다.')
            :'자료상 유리한 픽이 더 이긴다는 것은 <b>아직 확인되지 않았습니다</b>. 라인전 결과를 기록하면 직접 잴 수 있습니다.')+laneTxt
-      +' 한 번도 안 해본 챔은 자료상 유리해도 올리지 않습니다(내 첫 픽 손해가 실측될 때).';
+      +' 처음 잡는 챔도 자료상 유리하면 올립니다 — 첫 판의 손해는 점수 감점과 \'첫 픽\' 배지로만 표시합니다.';
   }catch(e){return '';}
 }
 function setAutoAxis(on){

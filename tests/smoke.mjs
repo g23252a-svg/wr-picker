@@ -1670,7 +1670,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   }
   // 점수 경로에는 동률·상성 줄이 들어가지 않는다
   const scoreSrc=html.slice(html.indexOf('function score('),html.indexOf('/* [v21.1] 1순위(점수 최고)'));
-  assert.ok(/return \{laneData,laneTier,laneMine,laneHeld,teamTier,teamHeld,total,base/.test(scoreSrc)&&!/tieGroup|counterLine|TIE_BAND/.test(scoreSrc),'v21.1: display-only helpers stay out of score()');
+  assert.ok(/return \{laneData,laneTier,laneMine,teamTier,total,base/.test(scoreSrc)&&!/tieGroup|counterLine|TIE_BAND/.test(scoreSrc),'v21.1: display-only helpers stay out of score()');
 }
 
 
@@ -1915,8 +1915,8 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   assert.ok(!/상성 우위`\);break;\}/.test(html),'v24.1: ban advice no longer cites a class-matrix "advantage"');
 }
 
-/* [v24.2] 라인전 우선은 한 번도 안 해본 챔을 올리지 않는다 — 내 첫 픽 손해가 실측될 때(firstPickGateOn).
-   v24.1 에서 순서를 바꾼 8판 중 처음 잡는 챔 3판(블츠·드레이븐·크산테)의 라인전은 1무 2패였다. */
+/* [v24.2] 처음 잡는 챔도 라인 판정으로 올린다(사용자 결정 — 안 해보면 실력이 늘지 않는다).
+   첫 픽 손해가 실측된 전적이어도 마찬가지다. 첫 판의 손해는 점수 감점(−6)과 '첫 픽' 배지로만 남는다. */
 {
   const {loadEngine}=await import('./engine.mjs');
   const fakeGuides={updated:'2026-12-07',champions:{
@@ -1926,33 +1926,25 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   await new Promise(r=>setTimeout(r,30));
   const st=E.state, C=n=>E.byEn[n], M=E.live.matches; let t=1790000000000;
   const push=(id,won,extra={})=>M.push(E.migrateMatch({schema:5,t:t+=1e6,lane:'top',pick:id,top:id,top3:[],ally:[],enemy:[],won,...extra}));
-  // 첫 픽 손해가 유의한 전적(첫 판 20판 6승 vs 2~3판째 30판 21승) — 미드 밖의 챔으로 만든다
   const pool=E.DB.filter(c=>!c.lanes.includes('mid')).slice(0,20).map(c=>c.id);
   for(let i=0;i<20;i++)push(pool[i],i<6);
   for(let i=0;i<15;i++){push(pool[i],true);push(pool[i],i<6);}
-  push(C('Syndra').id,true,{lane:'mid'});                    // 신드라는 한 판 해봤다
+  push(C('Syndra').id,true,{lane:'mid'});
   E.computeFam(); E.invalidateSelfCheck();
   assert.ok(E.firstPickFact(),'fixture: the first-pick loss must be significant');
   st.lane='mid'; st.ally=[]; st.enemy=[C('Orianna').id]; st.bans=[]; st.laneMark=C('Orianna').id;
   const y=E.score(C('Yasuo')), sy=E.score(C('Syndra'));
-  assert.ok(y.firstPick&&y.laneData===14&&y.laneTier===0&&y.laneHeld,'v24.2: a never-played counter is not promoted while the first-pick loss is measured');
-  assert.ok(!sy.firstPick&&sy.laneTier===1&&!sy.laneHeld,'v24.2: a played counter is still promoted');
+  assert.ok(y.firstPick&&y.laneData===14&&y.laneTier===1,'v24.2: a never-played counter is still promoted — you only get better by playing it');
+  assert.equal(y.familiarity,-6,'v24.2: the measured first-pick loss stays as the score penalty (within-tier order only)');
+  assert.ok(!('laneHeld' in y)&&!('teamHeld' in y),'v24.2: no hold flags');
+  assert.ok(!sy.firstPick&&sy.laneTier===1);
   const all=E.DB.filter(c=>c.lanes.includes('mid')).map(c=>({c,s:E.score(c)}));
-  const info=E.laneFirstInfo(all), line=E.laneLine(info).replace(/<[^>]+>/g,'');
-  assert.ok(info.up.some(x=>x.c.en==='Syndra')&&!info.up.some(x=>x.c.en==='Yasuo')&&info.held.some(x=>x.c.en==='Yasuo'),'v24.2: held picks are listed separately');
-  assert.ok(/유리 신드라/.test(line)&&/유리하지만 첫 판이라 올리지 않음 야스오/.test(line),'v24.2: the summary names the held pick: '+line);
-  // 내 라인전 기록이 있으면 그쪽을 따른다(첫 판이 아니게 되므로 당연히 보류도 없다)
-  push(C('Yasuo').id,false,{lane:'mid',enemy:[C('Orianna').id],laneMark:C('Orianna').id,laneRes:1});
-  E.computeFam(); E.invalidateSelfCheck();
-  const y2=E.score(C('Yasuo')); assert.ok(y2.laneTier===1&&!y2.laneHeld,'v24.2: after one played game the counter is promoted again');
-  // 불리 판정은 첫 판이어도 그대로 내려간다
+  const line=E.laneLine(E.laneFirstInfo(all)).replace(/<[^>]+>/g,'');
+  assert.ok(/유리 .*신드라/.test(line)&&/유리 .*야스오/.test(line)&&!/올리지 않음/.test(line),'v24.2: both counters are listed as favoured: '+line);
   st.enemy=[C('Yasuo').id]; st.laneMark=C('Yasuo').id;
-  const o=E.score(C('Orianna')); assert.ok(o.firstPick&&o.laneTier===-1,'v24.2: an unfavourable verdict still applies to a first pick');
-  // 첫 픽 손해가 실측되지 않으면(새 사용자) 보류하지 않는다 — 막을 근거도 잰 것이어야 한다
-  M.length=0; E.computeFam(); E.invalidateSelfCheck(); st.enemy=[C('Orianna').id]; st.laneMark=C('Orianna').id;
-  const y3=E.score(C('Yasuo')); assert.ok(y3.laneTier===1&&!y3.laneHeld,'v24.2: without a measured first-pick loss nothing is held');
-  assert.ok(/bd-type laneheld/.test(html)&&/라인 유리 · 첫 판/.test(html),'v24.2: held picks keep a badge');
-  st.enemy=[]; st.laneMark=null;
+  assert.ok(E.score(C('Orianna')).laneTier===-1,'an unfavourable verdict still applies');
+  assert.ok(!/bd-type laneheld|첫 판이라 올리지 않음/.test(html),'v24.2: the hold badge and summary text are gone');
+  M.length=0; E.computeFam(); E.invalidateSelfCheck(); st.enemy=[]; st.laneMark=null;
 }
 { // [v24.2] 아티팩트가 전부 만료된 일회성 복구 워크플로는 남겨 두지 않는다
   assert.ok(!fs.existsSync(new URL('../.github/workflows/recover-archives.yml',import.meta.url)),'v24.2: the expired recovery workflow is removed');
@@ -1975,7 +1967,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   const all=E.DB.filter(c=>c.lanes.includes('sup')&&!st.ally.includes(c.id)).map(c=>({c,s:E.score(c)}));
   const up=all.filter(x=>x.s.teamTier===1);
   assert.ok(up.length>0&&up.length<all.length,'v24.2: the team verdict splits the candidates');
-  assert.ok(all.every(x=>x.s.teamTier===(x.s.teamAxis>=55?1:0)),'v24.2: team verdict = team score ≥ TEAM_TIER_MIN (no record → nothing held)');
+  assert.ok(all.every(x=>x.s.teamTier===(x.s.teamAxis>=55?1:0)),'v24.2: team verdict = team score ≥ TEAM_TIER_MIN');
   assert.ok(up.some(x=>x.c.cls==='tank'),'v24.2: with no tank declared, a tank fills the team');
   const info=E.teamFirstInfo(all); let line=E.teamLine(info,false).replace(/<[^>]+>/g,'');
   assert.ok(info.on&&/^조합 우선 · 우리 팀 징크스·아리 — 조합을 채우는 /.test(line),'v24.2: with no lane opponent the team line leads: '+line);
@@ -1988,8 +1980,8 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   const pool=E.DB.filter(c=>!c.lanes.includes('sup')).slice(0,20).map(c=>c.id);
   for(let i=0;i<20;i++)push(pool[i],i<6); for(let i=0;i<15;i++){push(pool[i],true);push(pool[i],i<6);}
   E.computeFam(); E.invalidateSelfCheck(); st.ally=[C('Jinx').id,C('Ahri').id];
-  const held=E.DB.filter(c=>c.lanes.includes('sup')&&!st.ally.includes(c.id)).map(c=>({c,s:E.score(c)})).filter(x=>x.s.teamAxis>=55);
-  assert.ok(held.length&&held.every(x=>x.s.firstPick&&x.s.teamTier===0&&x.s.teamHeld),'v24.2: never-played champions are not promoted by the team key either');
+  const fits=E.DB.filter(c=>c.lanes.includes('sup')&&!st.ally.includes(c.id)).map(c=>({c,s:E.score(c)})).filter(x=>x.s.teamAxis>=55);
+  assert.ok(fits.length&&fits.every(x=>x.s.firstPick&&x.s.teamTier===1),'v24.2: never-played champions that fit the team are promoted too');
   const note=E.teamPriorityNote().replace(/<[^>]+>/g,'');
   assert.ok(/사용자가 정한 순서/.test(note),'v24.2: settings note explains the order: '+note);
   M.length=0; E.computeFam(); E.invalidateSelfCheck(); st.ally=[];
