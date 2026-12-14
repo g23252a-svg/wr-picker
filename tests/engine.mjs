@@ -11,14 +11,14 @@ export const EXPORTS=['byId','byEn','byKey','C','DB','score','state','pool','wei
  'firstPickFact','propDiffP','gamesToDecide','selP','meanDiffP','normCdf','invNorm','SIG_P','MIN_BUCKET','PERF','LANEKR',
  'sanitizeGuides','myMains','selfCheckKey','poolSig','canFlagTeam','verNum','TREND_BADGE','esc','hasOwn','matchTime','toStableId',
  'mergeMatches','computeExplorationLoad','FAMILIAR_BAND','appliedBracket','setComfort','invalidateSelfCheck','foldMatch',
- 'sanitizePatchNotes','cmpPatch','patchNotesApply','patchNoteOf','adoptPatchNotes','patchNotesMine','banSuggestions','myRegulars','tieGroup','counterLine','laneFirstInfo','laneLine','teamFirstInfo','teamLine','enemyLine','teamPriorityNote','TEAM_TIER_MIN','laneRecOf','lanerOfMatch','computeLaneRec','LANE_SURE_CONF','LANE_TIER_MIN','lanePriorityNote','laneDataFact','guidesAgeDays','TIE_BAND','familiarAlt','laneRecord','LANE_MAIN_GAMES','tTwoSidedP','betaInc','laneFacts','laneMainSentence','laneFirstSentence'];
+ 'sanitizePatchNotes','cmpPatch','patchNotesApply','patchNoteOf','adoptPatchNotes','patchNotesMine','banSuggestions','myRegulars','tieGroup','counterLine','laneFirstInfo','laneLine','teamFirstInfo','teamLine','enemyLine','teamPriorityNote','TEAM_TIER_MIN','laneRecOf','lanerOfMatch','laneOppOptions','quickList','nextQuickLane','quickTap','setAddSide','focusEnemyAdd','QUICK_N','computeLaneRec','LANE_SURE_CONF','LANE_TIER_MIN','lanePriorityNote','laneDataFact','guidesAgeDays','TIE_BAND','familiarAlt','laneRecord','LANE_MAIN_GAMES','tTwoSidedP','betaInc','laneFacts','laneMainSentence','laneFirstSentence'];
 export function loadEngine(opts={}){
   let src=fs.readFileSync(opts.htmlPath||HTML,'utf8').match(/<script>([\s\S]*?)<\/script>\s*<\/body>/)[1];
   if(opts.patch)src=opts.patch(src);
   src=src.replace("const btn=document.getElementById('themeBtn');","const btn=null;");
   const stats=fs.readFileSync(opts.statsPath||STATS,'utf8');
   const el=()=>({textContent:'',innerHTML:'',style:{},classList:{add(){},remove(){},contains(){return false},toggle(){}},
-    setAttribute(){},getAttribute(){return null},appendChild(){},addEventListener(){},querySelector(){return null},
+    setAttribute(){},getAttribute(){return null},removeAttribute(){},appendChild(){},addEventListener(){},querySelector(){return null},
     querySelectorAll(){return []},focus(){},scrollIntoView(){},remove(){},dataset:{},children:[],value:'',checked:false,hidden:false});
   const doc={getElementById:()=>el(),querySelector:()=>null,querySelectorAll:()=>[],createElement:()=>el(),
     addEventListener(){},body:el(),documentElement:el(),head:el()};
@@ -34,6 +34,6 @@ export function loadEngine(opts={}){
   const ctx=vm.createContext(win);
   vm.runInContext(stats,ctx);
   vm.runInContext(src+'\n;globalThis.__E={'+EXPORTS.map(k=>k+":(typeof "+k+"!=='undefined')?"+k+":undefined").join(',')
-    +',live:{get ROLE_STATS(){return ROLE_STATS},get matches(){return matches},get pool(){return pool},get GUIDES(){return GUIDES},get STATS_BY_PATCH(){return STATS_BY_PATCH},get explorationLoad(){return explorationLoad},get famMap(){return famMap}}};',ctx);
+    +',live:{get state(){return state},get quickLane(){return quickLane},get addSide(){return addSide},get ROLE_STATS(){return ROLE_STATS},get matches(){return matches},get pool(){return pool},get GUIDES(){return GUIDES},get STATS_BY_PATCH(){return STATS_BY_PATCH},get explorationLoad(){return explorationLoad},get famMap(){return famMap}}};',ctx);
   return ctx.__E;
 }

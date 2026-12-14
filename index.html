@@ -330,6 +330,19 @@ button:disabled{cursor:not-allowed;opacity:.38}
 .dropdown{display:none;position:absolute;left:0;right:0;top:calc(100% + 6px);background:var(--panel2);
   border:1px solid var(--cyan);border-radius:11px;box-shadow:var(--shadow);overflow:hidden;max-height:60vh;overflow-y:auto}
 .dropdown.on{display:block}
+.qtabs{display:flex;gap:4px;margin-top:6px}
+.qtabs button{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:7px 2px;font-size:12px;font-weight:700;color:var(--dim);background:var(--panel)}
+.qtabs button.done{color:var(--dimmer);border-style:dashed}
+.qtabs button.mine{color:var(--gold)}
+.qtabs button.on{border-color:var(--cyan);color:var(--ink);background:rgba(60,190,200,.12)}
+.qtabs button:active{transform:scale(.96)}
+.qgrid{margin-top:6px;border:1px solid var(--line);border-radius:11px;background:var(--panel2);padding:8px}
+.qgrid .qhead{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--dimmer);margin-bottom:6px;gap:6px}
+.qgrid .qhead button{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:3px 8px;flex:none}
+.qgrid .qcells{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.qgrid .qcells button{border:1px solid var(--line);border-radius:8px;padding:9px 2px;font-size:12.5px;font-weight:600;color:var(--ink);background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qgrid .qcells button:active{transform:scale(.95);border-color:var(--cyan)}
+@media (min-width:520px){.qgrid .qcells{grid-template-columns:repeat(5,minmax(0,1fr))}}
 .ddrow{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;
   padding:11px 14px;border-bottom:1px solid #13202f;transition:.08s}
 .ddrow:last-child{border-bottom:none}
@@ -679,6 +692,9 @@ button:disabled{cursor:not-allowed;opacity:.38}
       <button class="sbclear" id="sbClear" onclick="clearSrch()" aria-label="검색어 지우기">✕</button>
     </div>
     <div class="dropdown" id="dd" role="listbox" aria-label="챔피언 검색 결과"></div>
+    <!-- [v24.3] 빠른 입력: 라인 탭 → 그 라인 픽률 상위 20명 원탭. 키보드를 띄우지 않는다. -->
+    <div class="qtabs" id="qtabs" role="group" aria-label="라인별 빠른 입력"></div>
+    <div class="qgrid" id="qgrid" hidden></div>
   </div>
 
   <div class="banadvice" id="banAdvice" hidden></div>
@@ -732,9 +748,9 @@ button:disabled{cursor:not-allowed;opacity:.38}
       <div class="pfbtns" id="perfBtns"></div>
       <!-- [v24.1] 라인전 결과 — 승패와 따로. 사용자가 가장 먼저 보는 것을 앱이 한 번도 기록하지 않았다. -->
       <span class="pfl" id="laneResLabel">라인전</span>
+      <label class="sr-only" for="laneOppSel">이 판의 실제 라인 상대</label>
+      <select class="lgsel sm" id="laneOppSel" onchange="setMatchLaner(this.value)" title="게임에서 실제로 맞선 라인 상대 — 드래프트 때 안 열린 상대도 고를 수 있습니다. 라인전 기록이 이 상대에 쌓입니다"></select>
       <div class="pfbtns" id="laneResBtns" role="group" aria-labelledby="laneResLabel"></div>
-      <label class="sr-only" for="laneOppSel">이 판의 내 라인 상대</label>
-      <select class="lgsel sm" id="laneOppSel" onchange="setMatchLaner(this.value)" title="이 판의 내 라인 상대 — 라인전 기록이 이 상대에 쌓입니다"></select>
       <label class="sr-only" for="kdaInput">KDA (킬/데스/어시)</label>
       <input class="kdain" id="kdaInput" placeholder="KDA 예: 7/2/9" inputmode="numeric" autocomplete="off"
         oninput="setKDA(this.value)">
@@ -1026,8 +1042,8 @@ const CLSKR={tank:'탱커',fighter:'전사',assassin:'암살자',mage:'마법사
 const LANEKR={top:'탑',jug:'정글',mid:'미드',adc:'원딜',sup:'서폿'};
 
 /* ============ STATE ============ */
-const APP_VERSION='24.2.0';
-const MODEL_VERSION='24.2.0-lane-team-order';
+const APP_VERSION='24.3.0';
+const MODEL_VERSION='24.3.0-quick-input';
 const SCHEMA_VERSION=5;
 /* 데이터 원본: 앱 셸에 번들된 stats.js는 오프라인 폴백이고, 실제로는 매일 갱신되는
    data/latest.json을 우선 사용한다. 모바일 앱으로 패키징할 때는 절대 URL로 바꾼다. */
@@ -1211,6 +1227,7 @@ function computeFam(){
    라인 상대는 🎯 지정값, 없으면 그 판에 엔진이 확신(LANE_SURE_CONF 이상)을 갖고 배정한 상대다. */
 let laneRecMap={};
 function lanerOfMatch(m){
+  if(m.laneOpp!=null)return m.laneOpp;              // [v24.3] 게임 후 사용자가 고른 실제 라인 상대가 가장 확실하다
   if(m.laneMark!=null)return m.laneMark;
   return (m.lanerAuto!=null&&(m.lanerConf||0)>=LANE_SURE_CONF)?m.lanerAuto:null;
 }
@@ -1367,6 +1384,9 @@ function migrateMatch(m){
     lanerConf:Number.isFinite(Number(m.lanerConf))?clamp(Number(m.lanerConf),0,1):0,
     perf:PERF[m.perf]?m.perf:null,kda,
     teamIssue:m.teamIssue?1:undefined,
+    /* [v24.3] 게임이 끝난 뒤 고른 실제 라인 상대. 드래프트 때 안 열린 상대일 수 있다. laneMark(픽 시점 🎯)와
+       따로 둔다 — 자기 채점(replayPass)은 그 판 당시 알던 것만 써야 하므로 이 값을 보지 않는다. */
+    laneOpp:(()=>{const v=toStableId(m.laneOpp);return v!=null&&byId[v]?v:undefined;})(),
     laneRes:(m.laneRes===1||m.laneRes===0||m.laneRes===-1)?m.laneRes:undefined   // [v24.1] 라인전 결과(이김 1 / 비슷 0 / 짐 −1)
   };
   const patch=okStr(m.patch,PATCH_RE), sourcePatch=okStr(m.sourcePatch,PATCH_RE), modelVersion=okStr(m.modelVersion,MODELVER_RE), bracket=okStr(m.bracket,BRACKET_RE);
@@ -1573,7 +1593,7 @@ async function loadDraft(){
   if(shared){state=shared;try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}toast('공유 드래프트를 불러왔습니다');return;}
   try{const d=await window.storage.get('wr_draft');if(d&&d.value)state=sanitizeDraft(JSON.parse(d.value));}catch(e){}
 }
-function renderDraft(){laneBar();chips();render();renderDraftControls();}
+function renderDraft(){laneBar();chips();render();renderDraftControls();renderQuick();}
 function commitDraft(change,message){
   const before=draftSnapshot();change();state=sanitizeDraft(state);
   const after=draftSnapshot();
@@ -3375,7 +3395,64 @@ function render(){
 
 /* ============ INLINE SEARCH ============ */
 let addSide='enemy';
-function setAddSide(s){if(s!=='enemy')addLaneHint=null;addSide=s;paintAddSide();renderDD();document.getElementById('mainSrch').focus();}
+/* [v24.3] 편을 바꿔도 키보드를 띄우지 않는다 — 검색어를 치던 중일 때만 입력창으로 돌아간다.
+   빠른 입력 격자가 열려 있으면 새 편의 첫 빈 라인으로 옮긴다. */
+function setAddSide(s){
+  if(s!=='enemy')addLaneHint=null;addSide=s;paintAddSide();renderDD();
+  const inp=document.getElementById('mainSrch'); if(inp.value.trim())inp.focus();
+  if(s!=='ban')quickLane=nextQuickLane(null);   // 편을 고르는 건 넣겠다는 뜻 — 그 편의 첫 빈 라인 격자를 연다
+  renderQuick();
+}
+/* ============ 빠른 입력 ============
+ * [v24.3] 드래프트 중엔 시간이 없다. 한 명 넣는 데 검색창 탭 → 키보드 → 초성 2~3자 → 결과 탭으로
+ * 네 번을 넘게 눌렀다. 라인 탭을 누르면 그 라인 픽률 상위 20명이 격자로 뜨고, 한 번 누르면 들어간다.
+ * 넣은 뒤에는 그 편의 다음 빈 라인으로 넘어간다 — 상대 5명은 탭 6번이다.
+ * 실측: 10월 이후 내가 입력한 상대 413명 중 81%, 아군 358명 중 82%가 그 챔 본 라인의 픽률 상위 20 안에
+ * 있었다(16명이면 73·75%). 나머지는 위의 검색으로 넣는다. */
+const QUICK_N=20;
+let quickLane=null;
+function quickFilled(side){
+  // 편별로 이미 채워진 라인 — 상대는 엔진의 라인 배정, 아군은 같은 배정을 아군에 적용(내 라인은 나)
+  if(side==='enemy'){const a=currentAssign();return new Set(Object.keys(a.byLane||{}));}
+  if(side==='ally'){const a=assignEnemyLanes(state.ally,null,null);const f=new Set(Object.keys(a.byLane||{}));f.add(state.lane);return f;}
+  return new Set();
+}
+function nextQuickLane(from){
+  if(addSide==='ban')return from;
+  const filled=quickFilled(addSide), order=ASSIGN_LANES, i0=from?order.indexOf(from):-1;
+  for(let k=1;k<=order.length;k++){const l=order[(i0+k)%order.length];if(!filled.has(l))return l;}
+  return null;
+}
+function quickList(lane){
+  const picked=new Set([...state.ally,...state.enemy,...state.bans]);
+  return DB.filter(c=>statOf(c,lane)&&!picked.has(c.id))
+    .sort((a,b)=>(statOf(b,lane).pick-statOf(a,lane).pick)||a.kr.localeCompare(b.kr,'ko')).slice(0,QUICK_N);
+}
+function openQuick(lane){
+  quickLane=(quickLane===lane)?null:lane;
+  document.getElementById('dd').classList.remove('on');
+  renderQuick();
+}
+function renderQuick(){
+  const tabs=document.getElementById('qtabs'), grid=document.getElementById('qgrid'); if(!tabs||!grid)return;
+  const filled=quickFilled(addSide);
+  tabs.innerHTML=ASSIGN_LANES.map(l=>{
+    const mine=addSide==='ally'&&l===state.lane, done=addSide!=='ban'&&filled.has(l);
+    return `<button class="${quickLane===l?'on ':''}${mine?'mine ':done?'done ':''}" aria-pressed="${quickLane===l}" onclick="openQuick('${l}')"
+      title="${LANEKR[l]} — 픽률 상위 ${QUICK_N}명">${LANEKR[l]}${mine?' (나)':done?' ✓':''}</button>`;}).join('');
+  if(quickLane==null){grid.hidden=true;grid.innerHTML='';return;}
+  const list=quickList(quickLane), sideKr=addSide==='enemy'?'상대':addSide==='ally'?'우리':'밴';
+  grid.hidden=false;
+  grid.innerHTML=`<div class="qhead"><span><b>${sideKr}</b> · ${LANEKR[quickLane]} 픽률순 — 누르면 바로 들어갑니다. 없으면 위에서 검색</span><button onclick="openQuick('${quickLane}')" aria-label="빠른 입력 닫기">닫기</button></div>`
+    +`<div class="qcells">${list.map(c=>`<button onclick="quickTap(${c.id})" title="${esc(c.kr)} · ${LANEKR[quickLane]} 픽률 ${statOf(c,quickLane).pick.toFixed(1)}%">${esc(c.kr)}</button>`).join('')}</div>`;
+}
+function quickTap(id){
+  const key=addSide==='ban'?'bans':addSide, before=state[key].length;
+  quickAdd(id,{fromGrid:true});
+  const after=state[key].length;
+  if(after>before)quickLane=(after>=MAX_PICKS[addSide])?null:nextQuickLane(quickLane);
+  renderQuick();
+}
 /* [v9.1] 내 라인 상대가 비었을 때 한 번에 입력으로 데려간다. 실사용 146판 중
    42판(29%)이 맞라인을 안 넣은 채 추천을 받았는데, 안내 문구만으로는 그 판들이
    줄지 않았다. 안내가 곧 버튼이어야 한다. */
@@ -3383,12 +3460,13 @@ function setAddSide(s){if(s!=='enemy')addLaneHint=null;addSide=s;paintAddSide();
    결국 사용자가 그 라인 챔을 스스로 떠올려야 한다 — 그게 29%가 안 줄던 이유다. */
 let addLaneHint=null;
 function focusEnemyAdd(lane){
-  addLaneHint=(lane&&LANEKR[lane])?lane:state.lane;
-  setAddSide('enemy');
+  const l=(lane&&LANEKR[lane])?lane:state.lane;
+  addLaneHint=null; addSide='enemy'; paintAddSide();
   const s=document.getElementById('mainSrch');
-  if(s){s.value='';s.scrollIntoView({block:'center',behavior:'smooth'});s.focus();}
+  if(s){s.value='';s.scrollIntoView({block:'center',behavior:'smooth'});}
   ddActive=0; renderDD();
-  announce(LANEKR[addLaneHint]+' 상대를 검색해 추가하세요');
+  quickLane=l; renderQuick();          // [v24.3] 검색창 대신 그 라인 원탭 격자 — 키보드 없음
+  announce(LANEKR[l]+' 상대를 골라 누르세요');
 }
 function paintAddSide(){
   document.getElementById('sbEnemy').className=addSide==='enemy'?'on enemy':'';
@@ -3442,7 +3520,7 @@ function renderDD(){
     </button>`).join('');
 }
 function setDDActive(i){if(i===ddActive)return;ddActive=i;renderDD();}
-function quickAdd(id){
+function quickAdd(id,opt){
   if(state.ally.includes(id)||state.enemy.includes(id)||state.bans.includes(id)){toast('이미 입력된 챔피언');return;}
   const target=addSide==='ban'?state.bans:state[addSide];
   const max=MAX_PICKS[addSide];
@@ -3450,8 +3528,10 @@ function quickAdd(id){
   const c=byId[id];
   commitDraft(()=>target.push(id),`${c?c.kr:'챔피언'}을 ${addSide==='enemy'?'상대팀':addSide==='ally'?'우리팀':'밴'}에 추가했습니다`);
   addLaneHint=null;
-  const s=document.getElementById('mainSrch');s.value='';renderDD();
-  ddActive=0;s.focus();
+  const s=document.getElementById('mainSrch'), typed=!!s.value.trim();s.value='';renderDD();
+  ddActive=0;
+  // [v24.3] 검색으로 넣었을 때만 입력창에 남는다. 격자·목록 탭 뒤에 키보드가 다시 올라오면 화면 절반이 가려진다.
+  if(typed&&!(opt&&opt.fromGrid))s.focus();
 }
 function clearSrch(){const s=document.getElementById('mainSrch');s.value='';renderDD();s.focus();}
 document.getElementById('mainSrch').addEventListener('input',()=>{ddActive=0;renderDD();});
@@ -3681,12 +3761,26 @@ function setLaneRes(v){
   patchGraded(x=>{if(next===undefined)delete x.laneRes;else x.laneRes=next;});
   announce(next===undefined?'라인전 결과 해제':'라인전 '+LANE_RES.find(r=>r[0]===v)[1]+' 기록됨');
 }
+/* [v24.3] 실제 라인 상대는 전체 챔에서 고른다. v24.1~v24.2 는 드래프트 때 입력한 상대 중에서만 고를 수 있어,
+   상대 한 명만 열린 채 고른 판은 실제 라이너를 기록할 수 없었다. 그리고 고른 값을 픽 시점 필드(laneMark)에
+   썼다 — 게임 후에 안 사실이 자기 채점에 섞였다. 이제 laneOpp 에 따로 둔다. */
 function setMatchLaner(v){
   const m=gradingMatch(); if(!m)return;
   const id=v===''?null:+v;
-  if(id!=null&&!(m.enemy||[]).includes(id))return;
-  patchGraded(x=>{x.laneMark=id;});
-  announce(id!=null?`라인 상대 ${champName(id)}로 지정`:'라인 상대 지정 해제');
+  if(id!=null&&!byId[id])return;
+  patchGraded(x=>{if(id==null)delete x.laneOpp;else x.laneOpp=id;});
+  announce(id!=null?`라인 상대 ${champName(id)}로 기록`:'라인 상대 기록 해제');
+}
+/* 라인 상대 고르는 목록: 드래프트에서 입력한 상대 → 그 판 내 라인 챔 → 그 외 전체(가나다순). */
+function laneOppOptions(m,cur){
+  const ko=(a,b)=>byId[a].kr.localeCompare(byId[b].kr,'ko');
+  const en=(m.enemy||[]).filter(id=>byId[id]);
+  const lane=DB.filter(c=>lanesOf(c).includes(m.lane)&&!en.includes(c.id)&&c.id!==m.pick).map(c=>c.id).sort(ko);
+  const rest=DB.filter(c=>!lanesOf(c).includes(m.lane)&&!en.includes(c.id)&&c.id!==m.pick).map(c=>c.id).sort(ko);
+  const opt=id=>`<option value="${id}"${cur===id?' selected':''}>vs ${esc(byId[id].kr)}</option>`;
+  const grp=(label,ids)=>ids.length?`<optgroup label="${label}">${ids.map(opt).join('')}</optgroup>`:'';
+  return `<option value="">${cur!=null?'상대 지우기':'실제 라인 상대 선택'}</option>`
+    +grp('드래프트에서 입력한 상대',en)+grp(`${LANEKR[m.lane]||'내 라인'} 챔`,lane)+grp('그 외',rest);
 }
 /* 지난 판의 성과·라인전 결과를 고친다(기록 탭의 ✎). */
 function editMatch(t){
@@ -3716,9 +3810,8 @@ function paintPerf(){
        상대를 모르면 (내 챔, 상대)별 기록에 쌓을 수 없다. 그 판에 입력한 상대 중에서 고른다. */
     const sel=document.getElementById('laneOppSel');
     if(sel){
-      const en=m?(m.enemy||[]).filter(id=>byId[id]):[];
-      sel.hidden=!en.length;
-      sel.innerHTML=`<option value="">${o!=null?'상대':'상대 선택'}</option>`+en.map(id=>`<option value="${id}"${o===id?' selected':''}>vs ${esc(byId[id].kr)}</option>`).join('');
+      sel.hidden=!m;
+      if(m)sel.innerHTML=laneOppOptions(m,o);
     }
   }
   const b=document.getElementById('teamIssueBtn');
