@@ -84,7 +84,7 @@ const ids=[...html.matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]).filter(id=>!id.incl
 assert.equal(new Set(ids).size,ids.length,'duplicate static HTML id');
 assert.ok(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1/i.test(html),'viewport disables zoom');
 assert.ok(html.includes('aria-live="polite"'));
-assert.ok(html.includes("const APP_VERSION='24.3.0'"));
+assert.ok(html.includes("const APP_VERSION='24.3.1'"));
 assert.ok(html.includes('function reliabilityOf(pick)'));
 assert.ok(html.includes('function trendOf(c'));
 assert.ok(html.includes('async function refreshStats()'),'runtime stat refresh missing');
@@ -547,7 +547,7 @@ assert.ok(/if\(!raw&&addLaneHint\)/.test(html),'lane hint must seed suggestions 
 assert.ok(/if\(!raw\.trim\(\)&&!addLaneHint\)/.test(html),'dropdown must stay open for a lane hint');
 assert.ok(html.includes('ddhead'),'lane hint header missing');
 // 힌트는 다른 쪽으로 가거나 추가하면 풀려야 한다(엉뚱한 목록이 계속 뜨면 안 된다).
-assert.ok(/function setAddSide\(s\)\{\n  if\(s!=='enemy'\)addLaneHint=null/.test(html),'lane hint must clear when switching side');
+assert.ok(/setAddSide\(s\)\{if\(s!=='enemy'\)addLaneHint=null/.test(html),'lane hint must clear when switching side');
 
 /* [v11] 원딜 서폿 카드의 교란을 숨기지 않는다.
    '서폿류 없음'은 대체로 아군을 덜 입력한 판이었다(2명 이하 0승 8패). */
@@ -2047,35 +2047,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   M.length=0; E.computeFam(); E.invalidateSelfCheck();
 }
 
-/* [v24.3] 빠른 입력 — 라인 탭 → 그 라인 픽률 상위 20명 원탭 → 다음 빈 라인으로. 키보드를 띄우지 않는다.
-   실측: 10월 이후 입력한 상대의 81%, 아군의 82%가 본 라인 픽률 상위 20 안에 있었다. */
-{
-  const {loadEngine}=await import('./engine.mjs');
-  const E=loadEngine(); await new Promise(r=>setTimeout(r,30));
-  const L=E.live; Object.assign(L.state,{lane:'mid',ally:[],enemy:[],bans:[],laneMark:null});
-  assert.equal(E.QUICK_N,20);
-  const top=E.quickList('top');
-  assert.ok(top.length===20&&top.every((c,i)=>i===0||E.statOf(top[i-1],'top').pick>=E.statOf(c,'top').pick),'v24.3: top-20 by lane pick rate');
-  assert.equal(E.nextQuickLane(null),'top','v24.3: the first empty enemy lane');
-  // 상대 5명: 탑 → 정글 → 미드 → 원딜 → 서폿, 한 번씩만 눌러서
-  E.focusEnemyAdd('top'); assert.equal(L.quickLane,'top','v24.3: an empty lane slot opens the one-tap grid for that lane');
-  const seen=[];
-  for(let i=0;i<5;i++){const lane=L.quickLane; seen.push(lane); E.quickTap(E.quickList(lane)[0].id);}
-  assert.deepEqual(seen,['top','jug','mid','adc','sup'],'v24.3: the grid walks through the empty lanes');
-  assert.equal(L.state.enemy.length,5); assert.equal(L.quickLane,null,'v24.3: a full side closes the grid');
-  assert.ok(!E.quickList('top').some(c=>L.state.enemy.includes(c.id)),'v24.3: picked champions leave the grid');
-  // 우리 편으로 바꾸면 내 라인(미드)을 건너뛴 첫 빈 라인이 열린다
-  E.setAddSide('ally'); assert.equal(L.addSide,'ally'); assert.equal(L.quickLane,'top','v24.3: switching side opens that side\'s first empty lane');
-  const aSeen=[]; for(let i=0;i<4;i++){aSeen.push(L.quickLane); E.quickTap(E.quickList(L.quickLane)[0].id);}
-  assert.deepEqual(aSeen,['top','jug','adc','sup'],'v24.3: allies skip my own lane');
-  assert.equal(L.state.ally.length,4);
-  // 밴은 라인을 옮기지 않는다
-  E.setAddSide('ban'); assert.equal(L.addSide,'ban');
-  // 화면 연결: 격자·탭, 키보드 안 띄움
-  assert.ok(/id="qtabs"/.test(html)&&/id="qgrid"/.test(html),'v24.3: quick tabs and grid exist');
-  assert.ok(/if\(typed&&!\(opt&&opt\.fromGrid\)\)s\.focus\(\);/.test(html),'v24.3: no keyboard after a grid tap');
-  assert.ok(!/function setAddSide\(s\)\{[^}]*document\.getElementById\('mainSrch'\)\.focus\(\);\}/.test(html),'v24.3: switching side does not pop the keyboard');
-  Object.assign(L.state,{ally:[],enemy:[],bans:[]});
-}
+/* [v24.3.1] 라인별 원탭 격자(v24.3)는 사용자가 더 불편하다고 해 뺐다 — 다시 들어오면 안 된다. */
+assert.ok(!/id="qtabs"|id="qgrid"|function quickTap\(/.test(html),'v24.3.1: the quick lane grid was removed at the user\'s request');
 
 console.log(`WR Picker smoke tests passed: ${champions.length} champions, ${rows.length} role rows.`);
