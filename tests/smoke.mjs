@@ -84,7 +84,7 @@ const ids=[...html.matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]).filter(id=>!id.incl
 assert.equal(new Set(ids).size,ids.length,'duplicate static HTML id');
 assert.ok(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1/i.test(html),'viewport disables zoom');
 assert.ok(html.includes('aria-live="polite"'));
-assert.ok(html.includes("const APP_VERSION='24.2.0'"));
+assert.ok(html.includes("const APP_VERSION='24.3.0'"));
 assert.ok(html.includes('function reliabilityOf(pick)'));
 assert.ok(html.includes('function trendOf(c'));
 assert.ok(html.includes('async function refreshStats()'),'runtime stat refresh missing');
@@ -547,7 +547,7 @@ assert.ok(/if\(!raw&&addLaneHint\)/.test(html),'lane hint must seed suggestions 
 assert.ok(/if\(!raw\.trim\(\)&&!addLaneHint\)/.test(html),'dropdown must stay open for a lane hint');
 assert.ok(html.includes('ddhead'),'lane hint header missing');
 // 힌트는 다른 쪽으로 가거나 추가하면 풀려야 한다(엉뚱한 목록이 계속 뜨면 안 된다).
-assert.ok(/setAddSide\(s\)\{if\(s!=='enemy'\)addLaneHint=null/.test(html),'lane hint must clear when switching side');
+assert.ok(/function setAddSide\(s\)\{\n  if\(s!=='enemy'\)addLaneHint=null/.test(html),'lane hint must clear when switching side');
 
 /* [v11] 원딜 서폿 카드의 교란을 숨기지 않는다.
    '서폿류 없음'은 대체로 아군을 덜 입력한 판이었다(2명 이하 0승 8패). */
@@ -2017,6 +2017,65 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   assert.equal(E.enemyLine(all,false),'','v24.2: off → no line');
   st.enemy=[C('Orianna').id]; assert.equal(E.enemyLine(E.DB.filter(c=>c.lanes.includes('mid')).map(c=>({c,s:E.score(c)})),true),'','v24.2: only the laner open → no enemy line');
   st.enemy=[]; st.laneMark=null;
+}
+
+/* [v24.3] 게임이 끝난 뒤 실제 라인 상대를 전체 챔에서 고른다 — 드래프트 때 상대가 한 명만 열렸으면
+   라이너를 고를 수 없었다. 고른 값은 laneOpp 에 따로 두고, 픽 시점 필드(laneMark·enemy)는 건드리지 않는다. */
+{
+  const {loadEngine}=await import('./engine.mjs');
+  const E=loadEngine(); await new Promise(r=>setTimeout(r,30));
+  const C=n=>E.byEn[n];
+  const m=E.migrateMatch({schema:5,t:1790000000000,lane:'mid',pick:C('Galio').id,ally:[C('Amumu').id,C('Jinx').id],enemy:[C('Lee Sin').id],won:true,laneOpp:C('Syndra').id,laneRes:1});
+  assert.equal(m.laneOpp,C('Syndra').id,'v24.3: the post-game lane opponent survives migration');
+  assert.equal(E.migrateMatch({schema:5,t:1,lane:'mid',pick:C('Galio').id,ally:[],enemy:[],won:true,laneOpp:'<b>'}).laneOpp,undefined,'v24.3: junk opponents are dropped');
+  assert.equal(E.lanerOfMatch(m),C('Syndra').id,'v24.3: the post-game opponent wins over the draft-time guess');
+  assert.equal(E.lanerOfMatch({...m,laneOpp:undefined,laneMark:C('Lee Sin').id}),C('Lee Sin').id);
+  // 목록: 입력한 상대 → 미드 챔 → 그 외, 내 픽 제외, 드래프트에 없던 상대도 들어 있다
+  const html2=E.laneOppOptions(m,m.laneOpp);
+  const groups=[...html2.matchAll(/<optgroup label="([^"]+)">/g)].map(x=>x[1]);
+  assert.deepEqual(groups,['드래프트에서 입력한 상대','미드 챔','그 외'],'v24.3: grouped options');
+  assert.ok(new RegExp(`value="${C('Syndra').id}" selected>vs 신드라`).test(html2),'v24.3: an opponent that was not open at draft time can be chosen and is shown selected');
+  assert.ok(!html2.includes(`value="${C('Galio').id}"`),'v24.3: my own pick is not offered');
+  assert.equal((html2.match(/<option value="\d+"/g)||[]).length,E.DB.length-1,'v24.3: every other champion is offered once');
+  // 라인전 기록은 실제 상대에 쌓인다
+  const M=E.live.matches; M.length=0; M.push(m); E.computeFam();
+  assert.deepEqual({...E.laneRecOf(C('Galio').id,C('Syndra').id)},{w:1,l:0,d:0});
+  // 자기 채점은 픽 시점 정보만 — laneOpp 를 보지 않는다
+  E.invalidateSelfCheck(); const rows=E.replayPass(false);
+  assert.ok(rows.length===1&&(!rows[0].laner||rows[0].laner.id!==C('Syndra').id),'v24.3: replay never sees the post-game opponent');
+  assert.ok(/patchGraded\(x=>\{if\(id==null\)delete x\.laneOpp;else x\.laneOpp=id;\}\)/.test(html)&&!/patchGraded\(x=>\{x\.laneMark=id;\}\)/.test(html),'v24.3: choosing the opponent writes laneOpp, not the draft-time laneMark');
+  M.length=0; E.computeFam(); E.invalidateSelfCheck();
+}
+
+/* [v24.3] 빠른 입력 — 라인 탭 → 그 라인 픽률 상위 20명 원탭 → 다음 빈 라인으로. 키보드를 띄우지 않는다.
+   실측: 10월 이후 입력한 상대의 81%, 아군의 82%가 본 라인 픽률 상위 20 안에 있었다. */
+{
+  const {loadEngine}=await import('./engine.mjs');
+  const E=loadEngine(); await new Promise(r=>setTimeout(r,30));
+  const L=E.live; Object.assign(L.state,{lane:'mid',ally:[],enemy:[],bans:[],laneMark:null});
+  assert.equal(E.QUICK_N,20);
+  const top=E.quickList('top');
+  assert.ok(top.length===20&&top.every((c,i)=>i===0||E.statOf(top[i-1],'top').pick>=E.statOf(c,'top').pick),'v24.3: top-20 by lane pick rate');
+  assert.equal(E.nextQuickLane(null),'top','v24.3: the first empty enemy lane');
+  // 상대 5명: 탑 → 정글 → 미드 → 원딜 → 서폿, 한 번씩만 눌러서
+  E.focusEnemyAdd('top'); assert.equal(L.quickLane,'top','v24.3: an empty lane slot opens the one-tap grid for that lane');
+  const seen=[];
+  for(let i=0;i<5;i++){const lane=L.quickLane; seen.push(lane); E.quickTap(E.quickList(lane)[0].id);}
+  assert.deepEqual(seen,['top','jug','mid','adc','sup'],'v24.3: the grid walks through the empty lanes');
+  assert.equal(L.state.enemy.length,5); assert.equal(L.quickLane,null,'v24.3: a full side closes the grid');
+  assert.ok(!E.quickList('top').some(c=>L.state.enemy.includes(c.id)),'v24.3: picked champions leave the grid');
+  // 우리 편으로 바꾸면 내 라인(미드)을 건너뛴 첫 빈 라인이 열린다
+  E.setAddSide('ally'); assert.equal(L.addSide,'ally'); assert.equal(L.quickLane,'top','v24.3: switching side opens that side\'s first empty lane');
+  const aSeen=[]; for(let i=0;i<4;i++){aSeen.push(L.quickLane); E.quickTap(E.quickList(L.quickLane)[0].id);}
+  assert.deepEqual(aSeen,['top','jug','adc','sup'],'v24.3: allies skip my own lane');
+  assert.equal(L.state.ally.length,4);
+  // 밴은 라인을 옮기지 않는다
+  E.setAddSide('ban'); assert.equal(L.addSide,'ban');
+  // 화면 연결: 격자·탭, 키보드 안 띄움
+  assert.ok(/id="qtabs"/.test(html)&&/id="qgrid"/.test(html),'v24.3: quick tabs and grid exist');
+  assert.ok(/if\(typed&&!\(opt&&opt\.fromGrid\)\)s\.focus\(\);/.test(html),'v24.3: no keyboard after a grid tap');
+  assert.ok(!/function setAddSide\(s\)\{[^}]*document\.getElementById\('mainSrch'\)\.focus\(\);\}/.test(html),'v24.3: switching side does not pop the keyboard');
+  Object.assign(L.state,{ally:[],enemy:[],bans:[]});
 }
 
 console.log(`WR Picker smoke tests passed: ${champions.length} champions, ${rows.length} role rows.`);
