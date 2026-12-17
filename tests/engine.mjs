@@ -11,7 +11,7 @@ export const EXPORTS=['byId','byEn','byKey','C','DB','score','state','pool','wei
  'firstPickFact','propDiffP','gamesToDecide','selP','meanDiffP','normCdf','invNorm','SIG_P','MIN_BUCKET','PERF','LANEKR',
  'sanitizeGuides','myMains','selfCheckKey','poolSig','canFlagTeam','verNum','TREND_BADGE','esc','hasOwn','matchTime','toStableId',
  'mergeMatches','computeExplorationLoad','FAMILIAR_BAND','appliedBracket','setComfort','invalidateSelfCheck','foldMatch',
- 'sanitizePatchNotes','cmpPatch','patchNotesApply','patchNoteOf','adoptPatchNotes','patchNotesMine','banSuggestions','myRegulars','tieGroup','counterLine','laneFirstInfo','laneLine','teamFirstInfo','teamLine','enemyLine','teamPriorityNote','TEAM_TIER_MIN','laneRecOf','lanerOfMatch','laneOppOptions','computeLaneRec','LANE_SURE_CONF','LANE_TIER_MIN','lanePriorityNote','laneDataFact','guidesAgeDays','TIE_BAND','familiarAlt','laneRecord','LANE_MAIN_GAMES','tTwoSidedP','betaInc','laneFacts','laneMainSentence','laneFirstSentence'];
+ 'sanitizePatchNotes','cmpPatch','patchNotesApply','patchNoteOf','adoptPatchNotes','patchNotesMine','banSuggestions','myRegulars','tieGroup','counterLine','laneFirstInfo','laneLine','teamFirstInfo','teamLine','enemyLine','teamPriorityNote','TEAM_TIER_MIN','laneRecOf','lanerOfMatch','laneOppOptions','render','mergeMatches','computeLaneRec','LANE_SURE_CONF','LANE_TIER_MIN','lanePriorityNote','laneDataFact','guidesAgeDays','TIE_BAND','familiarAlt','laneRecord','LANE_MAIN_GAMES','tTwoSidedP','betaInc','laneFacts','laneMainSentence','laneFirstSentence'];
 export function loadEngine(opts={}){
   let src=fs.readFileSync(opts.htmlPath||HTML,'utf8').match(/<script>([\s\S]*?)<\/script>\s*<\/body>/)[1];
   if(opts.patch)src=opts.patch(src);
@@ -34,6 +34,6 @@ export function loadEngine(opts={}){
   const ctx=vm.createContext(win);
   vm.runInContext(stats,ctx);
   vm.runInContext(src+'\n;globalThis.__E={'+EXPORTS.map(k=>k+":(typeof "+k+"!=='undefined')?"+k+":undefined").join(',')
-    +',live:{get state(){return state},get addSide(){return addSide},get ROLE_STATS(){return ROLE_STATS},get matches(){return matches},get pool(){return pool},get GUIDES(){return GUIDES},get STATS_BY_PATCH(){return STATS_BY_PATCH},get explorationLoad(){return explorationLoad},get famMap(){return famMap}}};',ctx);
+    +',live:{get state(){return state},get weights(){return weights},get lastLaneFirstMoved(){return lastLaneFirstMoved},get lastTeamFirstMoved(){return lastTeamFirstMoved},get lastCands(){return lastCands},get addSide(){return addSide},get ROLE_STATS(){return ROLE_STATS},get matches(){return matches},get pool(){return pool},get GUIDES(){return GUIDES},get STATS_BY_PATCH(){return STATS_BY_PATCH},get explorationLoad(){return explorationLoad},get famMap(){return famMap}}};',ctx);
   return ctx.__E;
 }

@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {parseRelations} from './guide-relations.mjs';
+import {relationsBoth} from './guide-relations.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const BASE='https://www.wildriftfire.com/guide/';
@@ -83,13 +83,18 @@ function toKorean(text){
   return out.slice(0,5);
 }
 
+const orientVotes={before:0,after:0}, undecided=[];
 function parseGuide(h){
   const out={};
   // 카운터/시너지는 각각 고유 클래스를 가진다. 사이트가 명시한 값만 담는다.
   const pick=cls=>{
     const m=h.match(new RegExp('class="data-mod counters-mod '+cls+'"([\\s\\S]*?)(?=<h2|<\\/section)'));
     if(!m)return [];
-    return parseRelations(m[1]);                   // [v24.1] 카드 단위 짝짓기 — guide-relations.mjs
+    /* [v24.4] 카드 단위 짝짓기(guide-relations.mjs). 방향을 이 칸만으로 못 정하면 보류해 두고, 실행이 끝날 때
+       다른 칸들의 다수결 방향으로 채운다 — 첫 카드 아이콘 하나가 빠져 태그가 전부 밀리는 일을 막는다. */
+    const r=relationsBoth(m[1]);
+    if(r.orient){orientVotes[r.orient]++;return r[r.orient];}
+    const arr=r.after.slice(); undecided.push({arr,r}); return arr;
   };
   const cb=pick('counters'), sy=pick('synergies');
   if(cb.length)out.counteredBy=cb;
@@ -163,6 +168,11 @@ if(Object.keys(guides).length < targets.length*0.5){
   process.exit(1);
 }
 fs.mkdirSync(path.dirname(OUT),{recursive:true});
+{ // [v24.4] 방향을 못 정한 칸은 다수결 방향으로 채운다
+  const o=orientVotes.before>orientVotes.after?'before':'after';
+  for(const u of undecided){u.arr.length=0;u.arr.push(...u.r[o]);}
+  console.log(`라인 아이콘 방향: ${o==='before'?'링크 앞':'링크 뒤'} (판정 ${orientVotes.before}:${orientVotes.after}, 보류 ${undecided.length}칸)`);
+}
 { // [v24.1] 라인 태그가 빠진 관계 수를 로그에 남긴다 — 구조 변경을 실패가 아니라 숫자로 본다.
   const rels=Object.values(guides).flatMap(g=>[].concat(g.counteredBy||[],g.synergy||[]));
   console.log(`관계 ${rels.length}건 중 라인 태그 없음 ${rels.filter(r=>!r.lane).length}건`);
