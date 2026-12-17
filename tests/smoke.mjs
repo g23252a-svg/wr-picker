@@ -84,7 +84,7 @@ const ids=[...html.matchAll(/\sid="([^"]+)"/g)].map(m=>m[1]).filter(id=>!id.incl
 assert.equal(new Set(ids).size,ids.length,'duplicate static HTML id');
 assert.ok(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1/i.test(html),'viewport disables zoom');
 assert.ok(html.includes('aria-live="polite"'));
-assert.ok(html.includes("const APP_VERSION='24.3.1'"));
+assert.ok(html.includes("const APP_VERSION='24.4.0'"));
 assert.ok(html.includes('function reliabilityOf(pick)'));
 assert.ok(html.includes('function trendOf(c'));
 assert.ok(html.includes('async function refreshStats()'),'runtime stat refresh missing');
@@ -1809,7 +1809,7 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
     'v24: an incomparable patch label must surface as a warning (exit 2)');
   assert.ok(/known\.has\(name\)&&r\.slug/.test(fsrc),'v24: the guide roster is limited to champions the app knows');
   const gsrc=fs.readFileSync(new URL('../scripts/fetch-guides.mjs',import.meta.url),'utf8');
-  assert.ok(/return parseRelations\(m\[1\]\);/.test(gsrc)&&/updated:new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(gsrc),'v24.1: lane tags are paired per card and the collection date is written');
+  assert.ok(/const r=relationsBoth\(m\[1\]\);/.test(gsrc)&&/updated:new Date\(\)\.toISOString\(\)\.slice\(0,10\)/.test(gsrc),'v24.1: lane tags are paired per card and the collection date is written');
   for(const wf of ['update-stats.yml','update-guides.yml']){
     const y=fs.readFileSync(new URL('../.github/workflows/'+wf,import.meta.url),'utf8');
     assert.ok(/timeout-minutes:/.test(y)&&/for i in 1 2 3 4/.test(y),`v24: ${wf} needs a timeout and push retries`);
@@ -1836,6 +1836,16 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
   assert.deepEqual(parseRelations('<a href="/guide/zed">i</a><a href="/guide/zed">Zed</a><img src="lanes/white-mid.png"><a href="/guide/ahri">i</a><a href="/guide/ahri">Ahri</a><img src="lanes/white-mid.png">'),
     [{slug:'zed',lane:'mid'},{slug:'ahri',lane:'mid'}],'v24.1: duplicate links in one card are merged');
   assert.deepEqual(parseRelations('<p>none</p>'),[]);
+  { // [v24.4] 아이콘이 앞에 오는 구조에서 첫 카드 아이콘만 빠지면 그 칸만으로는 방향을 못 정한다 — 보류 후 다수결 방향
+    const {relationsBoth}=await import('../scripts/guide-relations.mjs');
+    const sec=card('ahri',null,true)+card('zed','mid',true)+card('lux','support',true);
+    const r=relationsBoth(sec);
+    assert.equal(r.orient,null,'v24.4: an edge card without an icon leaves the orientation undecided');
+    assert.deepEqual(parseRelations(sec,'before'),[{slug:'ahri',lane:null},{slug:'zed',lane:'mid'},{slug:'lux',lane:'support'}],'v24.4: the run-wide orientation fixes it');
+    assert.equal(relationsBoth(card('a','top',true)+card('b',null,true)+card('c','support',true)+card('d','mid',true)).orient,'before');
+    const fg=fs.readFileSync(new URL('../scripts/fetch-guides.mjs',import.meta.url),'utf8');
+    assert.ok(/if\(r\.orient\)\{orientVotes\[r\.orient\]\+\+;return r\[r\.orient\];\}/.test(fg)&&/for\(const u of undecided\)\{u\.arr\.length=0;u\.arr\.push\(\.\.\.u\.r\[o\]\);\}/.test(fg),'v24.4: the collector resolves undecided sections by majority');
+  }
   assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(guides.updated||''),'v24.1: guides.json carries its collection date');
 
   const {loadEngine}=await import('./engine.mjs');
@@ -2049,5 +2059,38 @@ assert.ok(/guideMatchup\(cand,laner,lane\)/.test(html),'guideMatchup must take a
 
 /* [v24.3.1] 라인별 원탭 격자(v24.3)는 사용자가 더 불편하다고 해 뺐다 — 다시 들어오면 안 된다. */
 assert.ok(!/id="qtabs"|id="qgrid"|function quickTap\(/.test(html),'v24.3.1: the quick lane grid was removed at the user\'s request');
+
+/* [v24.4] 1순위를 바꾼 이유를 정확히 적는다 — 열린 상대 자료가 바꾼 것을 '조합(TEAM)'으로 적지 않는다. */
+{
+  const {loadEngine}=await import('./engine.mjs');
+  const fg={updated:'2026-12-14',champions:{Zed:{slug:'zed',counteredBy:[{slug:'lissandra',lane:'mid'}]},Lissandra:{slug:'lissandra',counteredBy:[]},Orianna:{slug:'orianna',counteredBy:[]}}};
+  const E=loadEngine({patch:s=>s+`;GUIDES=sanitizeGuides(${JSON.stringify(fg)});`}); await new Promise(r=>setTimeout(r,30));
+  const L=E.live, C=n=>E.byEn[n];
+  Object.assign(L.state,{lane:'mid',ally:[C('Amumu').id],enemy:[C('Orianna').id,C('Zed').id],bans:[],laneMark:C('Orianna').id});
+  E.render();
+  const top=L.lastCands[0];
+  assert.equal(top.c.en,'Lissandra','fixture: the open-enemy counter moves to #1');
+  assert.ok(top.s.laneTier===0&&top.s.enemyTier===1);
+  assert.ok(L.lastLaneFirstMoved&&!L.lastTeamFirstMoved,'v24.4: an open-enemy reorder counts under lane priority, not as TEAM');
+  // 라이너 미공개 + 아군만: 조합 키가 바꾼 것만 TEAM
+  Object.assign(L.state,{lane:'sup',ally:[C('Jinx').id,C('Ahri').id],enemy:[],laneMark:null});
+  E.render();
+  assert.ok(!L.lastLaneFirstMoved,'v24.4: no lane key without an open laner');
+  assert.ok(!L.lastTeamFirstMoved||L.lastCands[0].s.teamTier===1,'v24.4: the TEAM flag is set only when the team key moved #1');
+  Object.assign(L.state,{ally:[],enemy:[],laneMark:null});
+}
+
+/* [v24.4] 백업 병합은 게임 후에 적는 필드(라인전 결과·실제 라인 상대·팀 문제)도 채운다 — 이 기기의 값은 덮지 않는다. */
+{
+  const {loadEngine}=await import('./engine.mjs');
+  const E=loadEngine(); await new Promise(r=>setTimeout(r,20));
+  const C=n=>E.byEn[n], base={schema:5,lane:'sup',pick:C('Blitzcrank').id,ally:[],enemy:[C('Lux').id],won:true};
+  const cur=[E.migrateMatch({...base,t:1}),E.migrateMatch({...base,t:2,laneRes:-1})];
+  const inc=[E.migrateMatch({...base,t:1,laneRes:1,laneOpp:C('Lux').id,teamIssue:1}),E.migrateMatch({...base,t:2,laneRes:1})];
+  const {merged,added}=E.mergeMatches(cur,inc);
+  assert.equal(added,0);
+  assert.ok(merged[0].laneRes===1&&merged[0].laneOpp===C('Lux').id&&merged[0].teamIssue===1,'v24.4: post-game fields are backfilled from the backup');
+  assert.equal(merged[1].laneRes,-1,'v24.4: a value already on this device is not overwritten');
+}
 
 console.log(`WR Picker smoke tests passed: ${champions.length} champions, ${rows.length} role rows.`);

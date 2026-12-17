@@ -1,4 +1,4 @@
-const CACHE='wr-picker-v24.3.1';
+const CACHE='wr-picker-v24.4.0';
 const OFFLINE='./index.html';
 const ASSETS=['./','./index.html','./stats.js','./manifest.webmanifest','./icon.svg','./data/seed-history.json','./data/guides.json','./data/patch-notes.json'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS))));

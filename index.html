@@ -151,6 +151,10 @@ button:disabled{cursor:not-allowed;opacity:.38}
   box-shadow:inset 0 2px 0 var(--cyan)}
 /* 분석 카드 */
 .dx{border:1px solid var(--line);background:var(--bg);border-radius:11px;padding:12px 13px;margin-bottom:10px}
+/* [v24.4] 분석 탭은 카드 20여 장·요소 700여 개다. 휴대폰 근사(CPU 4배 감속)에서 처음 열 때 시간의 대부분이
+   계산이 아니라 화면 밖 카드까지 배치하는 데 들었다. 화면 밖 카드는 스크롤해 닿을 때 배치한다. */
+.logbody .dx{content-visibility:auto;contain-intrinsic-size:auto 220px}
+.logbody .mrow,.logbody .champrow{content-visibility:auto;contain-intrinsic-size:auto 44px}
 .dx .dxh{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
 .dx .dxt{font-family:'Rajdhani';font-weight:700;font-size:13.5px;letter-spacing:.03em;color:var(--ink)}
 .dx .dxn{font-size:10.5px;color:var(--dimmer);font-family:'Rajdhani';font-weight:600}
@@ -1026,8 +1030,8 @@ const CLSKR={tank:'탱커',fighter:'전사',assassin:'암살자',mage:'마법사
 const LANEKR={top:'탑',jug:'정글',mid:'미드',adc:'원딜',sup:'서폿'};
 
 /* ============ STATE ============ */
-const APP_VERSION='24.3.1';
-const MODEL_VERSION='24.3.1-lane-opp';
+const APP_VERSION='24.4.0';
+const MODEL_VERSION='24.4.0-review-fixes';
 const SCHEMA_VERSION=5;
 /* 데이터 원본: 앱 셸에 번들된 stats.js는 오프라인 폴백이고, 실제로는 매일 갱신되는
    data/latest.json을 우선 사용한다. 모바일 앱으로 패키징할 때는 절대 URL로 바꾼다. */
@@ -1404,6 +1408,10 @@ function mergeMatches(current,incoming){
       const cur=byT.get(m.t);
       if(!cur.perf&&m.perf)cur.perf=m.perf;
       if(!cur.kda&&m.kda)cur.kda=m.kda;
+      /* [v24.4] 게임 후에 적는 필드도 같은 식으로 채운다. v24.1~v24.3 은 성과·KDA 만 채워, 다른 기기에서
+         적은 라인전 결과·실제 라인 상대·팀 문제 표시가 백업을 복원해도 들어오지 않았다. 이미 있는 값은
+         덮지 않는다(이 기기에서 고친 것이 우선). */
+      for(const k of ['laneRes','laneOpp','teamIssue','lanePri','teamPri'])if(cur[k]==null&&m[k]!=null)cur[k]=m[k];
       continue;
     }
     byT.set(m.t,m);added++;
@@ -2672,7 +2680,7 @@ function teamLine(info,laneKnown){
   if(info.up.length)parts.push(`조합을 채우는 ${nm(info.up)}`);
   return `${head} — ${parts.length?parts.join(' / '):`팀 점수 ${TEAM_TIER_MIN} 이상인 후보 없음`}${info.on&&info.over?` <span>· 점수 1위 ${esc(info.over.c.kr)} 대신 올림</span>`:''}`;
 }
-function enemyLine(scored,on){
+function enemyLine(scored,on,over){
   if(!on)return '';
   const others=state.enemy.filter(id=>!scored.some(x=>x.s.laner&&x.s.laner.id===id)).map(id=>byId[id]).filter(Boolean);
   if(!others.length)return '';
@@ -2680,7 +2688,7 @@ function enemyLine(scored,on){
   const nm=a=>a.slice(0,4).map(x=>`<b>${esc(x.c.kr)}</b>`).join(' · ')+(a.length>4?` 외 ${a.length-4}`:'');
   const who=others.map(c=>esc(c.kr)).join('·');
   if(!up.length&&!dn.length)return `그다음 상대 조합 · ${who} — <span>가이드 자료가 이 후보들을 가르지 못합니다(점수순)</span>`;
-  return `<b>그다음 상대 조합</b> · ${who} — ${[up.length?`자료상 유리 ${nm(up)}`:'',dn.length?`불리 ${nm(dn)}`:''].filter(Boolean).join(' / ')} <span>· 라인 무관 가이드 자료라 약한 근거</span>`;
+  return `<b>그다음 상대 조합</b> · ${who} — ${[up.length?`자료상 유리 ${nm(up)}`:'',dn.length?`불리 ${nm(dn)}`:''].filter(Boolean).join(' / ')} <span>· 라인 무관 가이드 자료라 약한 근거${over?` · 점수 1위 ${esc(over.c.kr)} 대신 올림`:''}</span>`;
 }
 function teamPriorityNote(){
   try{
@@ -3215,13 +3223,18 @@ function render(){
   const laneKnown=!!laneInfo;
   const laneOn=!!(laneInfo&&laneInfo.on), teamOn=!laneKnown&&!!(teamInfo&&teamInfo.on);
   const enemyOn=laneOn&&state.enemy.length>1;
+  let enemyOver=null;
   if(laneOn||teamOn){
     const plainTop=scored[0];
     scored.sort((x,y)=>(laneOn?(y.s.laneTier-x.s.laneTier):0)||(enemyOn?(y.s.enemyTier-x.s.enemyTier):0)||(teamOn?(y.s.teamTier-x.s.teamTier):0)||byTotal(x,y));
     const t=scored[0];
     if(t!==plainTop){
+      /* [v24.4] 무엇이 1순위를 바꿨는지 정확히 가른다. v24.2 는 라인 판정이 아니면 전부 '조합'으로 적어,
+         라이너가 열린 판에서 열린 상대 자료가 바꾼 것도 TEAM 리본·teamPri 기록이 됐다. 열린 상대 키는
+         '라인전 우선' 스위치에 딸린 키라 라인 쪽으로 센다. */
       if(laneOn&&t.s.laneTier!==plainTop.s.laneTier){laneInfo.over=plainTop;lastLaneFirstMoved=true;}
-      else {if(teamInfo)teamInfo.over=plainTop;lastTeamFirstMoved=true;}
+      else if(enemyOn&&t.s.enemyTier!==plainTop.s.enemyTier){enemyOver=plainTop;lastLaneFirstMoved=true;}
+      else if(teamOn&&t.s.teamTier!==plainTop.s.teamTier){if(teamInfo)teamInfo.over=plainTop;lastTeamFirstMoved=true;}
     }
   }
   const sameTier=(x,y)=>(!laneOn||x.s.laneTier===y.s.laneTier)&&(!enemyOn||x.s.enemyTier===y.s.enemyTier)&&(!teamOn||x.s.teamTier===y.s.teamTier);
@@ -3274,7 +3287,7 @@ function render(){
     const fa=familiarAlt(cands,primary);
     if(fa)extra.push(`<div class="tieline">${fa}</div>`);
     // 라이너가 열렸으면 두 번째 줄은 '열린 나머지 상대', 안 열렸으면 '우리 팀 조합'
-    const tl=laneKnown?enemyLine(scored,enemyOn):teamLine(teamInfo,false);
+    const tl=laneKnown?enemyLine(scored,enemyOn,enemyOver):teamLine(teamInfo,false);
     if(tl)extra.unshift(`<div class="laneline team">${tl}</div>`);
     const ll=laneLine(laneInfo);
     if(ll)extra.unshift(`<div class="laneline${laneInfo.nodata?' warn':''}">${ll}</div>`);
